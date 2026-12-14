@@ -31,6 +31,7 @@
 #include "engines/nancy/action/soundrecords.h"
 
 #include "engines/nancy/state/scene.h"
+#include "engines/nancy/ui/ndui/manager.h"
 
 namespace Nancy {
 namespace Action {
@@ -93,22 +94,78 @@ static Common::String resolveSoundSubtitle(const Common::String &soundName) {
 		}
 	}
 
+	// Enhancement: the muffled takes of a few Nancy16 lines have no text of their
+	// own (e.g. "NIC312_muffled" in scene 4735), so show the text of the clear take
+	static const char *const kMuffledSuffix = "_muffled";
+	if (soundName.hasSuffixIgnoreCase(kMuffledSuffix)) {
+		return resolveSoundSubtitle(soundName.substr(0, soundName.size() - strlen(kMuffledSuffix)));
+	}
+
 	return Common::String();
+}
+
+// From Nancy17 on, the numbers after the last channel stand for every channel of a kind
+enum SoundChannelGroup {
+	kChannelGroupAll		= 33,
+	kChannelGroupMusic		= 34,
+	kChannelGroupFX			= 35,
+	kChannelGroupAmbient	= 36,
+	kChannelGroupVoice		= 37
+};
+
+// The channels that a channel number stands for
+static void getChannels(uint16 channel, Common::Array<byte> &channels) {
+	if (g_nancy->getGameType() < kGameTypeNancy17 || channel < kChannelGroupAll || channel > kChannelGroupVoice) {
+		channels.push_back((byte)channel);
+		return;
+	}
+
+	const SoundChannelInfo &channelInfo = g_nancy->getStaticData().soundChannelInfo;
+	if (channel == kChannelGroupAll || channel == kChannelGroupMusic) {
+		channels.push_back(channelInfo.musicChannels);
+	}
+
+	if (channel == kChannelGroupAll || channel == kChannelGroupAmbient) {
+		channels.push_back(channelInfo.ambientChannels);
+	}
+
+	if (channel == kChannelGroupAll || channel == kChannelGroupFX) {
+		channels.push_back(channelInfo.sfxChannels);
+	}
+
+	if (channel == kChannelGroupAll || channel == kChannelGroupVoice) {
+		channels.push_back(channelInfo.speechChannels);
+	}
 }
 
 void SetVolume::readData(Common::SeekableReadStream &stream) {
 	channel = stream.readUint16LE();
-	volume = stream.readByte();
+
+	if (g_nancy->getGameType() >= kGameTypeNancy16) {
+		volume = CLIP<int32>(stream.readSint32LE(), 0, 100);
+	} else {
+		volume = stream.readByte();
+	}
 }
 
 void SetVolume::execute() {
-	g_nancy->_sound->setVolume(channel, volume);
+	Common::Array<byte> channels;
+	getChannels(channel, channels);
+	for (byte id : channels) {
+		g_nancy->_sound->setVolume(id, volume);
+	}
+
 	_isDone = true;
 }
 
 void SetMovieVolume::readData(Common::SeekableReadStream &stream) {
 	readFilename(stream, movieName);
-	volume = MIN<byte>(stream.readByte(), 100);
+
+	if (g_nancy->getGameType() >= kGameTypeNancy16) {
+		volume = CLIP<int32>(stream.readSint32LE(), 0, 100);
+	} else {
+		volume = MIN<byte>(stream.readByte(), 100);
+	}
 }
 
 void SetMovieVolume::execute() {
@@ -122,7 +179,11 @@ void SetMovieVolume::execute() {
 
 void FadeSoundToSilence::readData(Common::SeekableReadStream &stream) {
 	channel = stream.readUint16LE();
-	stream.skip(2); // pad / flag
+
+	if (g_nancy->getGameType() <= kGameTypeNancy15) {
+		stream.skip(2); // pad / flag
+	}
+
 	fadeTimeMs = stream.readUint32LE();
 }
 
@@ -240,6 +301,12 @@ void PlaySound::readDataNancy13(Common::SeekableReadStream &stream) {
 	_changeSceneImmediately = stream.readByte();
 	_sceneChange.sceneID = stream.readUint16LE();
 	_sceneChange.continueSceneSound = kContinueSceneSound;	// sounds keep playing into the new scene
+
+	// Nancy17 marks "no scene change" with a different value
+	if (g_nancy->getGameType() >= kGameTypeNancy17 && _sceneChange.sceneID == kNoSceneNancy17) {
+		_sceneChange.sceneID = kNoScene;
+	}
+
 	_afterSoundAction = stream.readByte();	// overlay-refresh control; unused
 
 	// The single event flag became a list of { label, value } pairs.
@@ -258,6 +325,7 @@ void PlaySound::execute() {
 		// playing restarts from the beginning instead of being left alone
 		g_nancy->_sound->loadSound(_sound, &_soundEffect, true);
 		g_nancy->_sound->playSound(_sound);
+		_channelSerial = g_nancy->_sound->getChannelSerial(_sound.channelID);
 
 		// Nancy13+ shows the sound's subtitle (resolved from its name) in the
 		// game textbox. Earlier games use the explicit PlaySoundCC records instead.
@@ -284,6 +352,16 @@ void PlaySound::execute() {
 			break;
 		}
 
+		// Nancy16 asks for the scene change as soon as the sound has started. Waiting for
+		// the next pass wouldn't do: the flags set above can be among the record's own
+		// dependencies (scene 2343, where Nancy first meets the wolf), and the record
+		// then never runs again.
+		if (g_nancy->getGameType() >= kGameTypeNancy16 && _changeSceneImmediately) {
+			_state = kActionTrigger;
+			execute();
+			break;
+		}
+
 		_state = kRun;
 		break;
 	case kRun:
@@ -297,13 +375,25 @@ void PlaySound::execute() {
 		break;
 	case kActionTrigger:
 		applyAfterSoundAction();
+
+		// From Nancy16 on, the caption goes away with the sound, unless another one has replaced it
+		if (g_nancy->getGameType() >= kGameTypeNancy16 && !_changeSceneImmediately && !_ccText.empty()) {
+			UI::NDUI::Manager *ndui = NancySceneState.getNDUI();
+			if (ndui && ndui->getCaption() == _ccText) {
+				ndui->setCaption(Common::String());
+			}
+		}
+
 		NancySceneState.changeScene(_sceneChange);
 
 		if (g_nancy->getGameType() <= kGameTypeNancy7) {
 			NancySceneState.setEventFlag(_flag);
 		}
 
-		if (!_changeSceneImmediately) {
+		// A record waiting for the end of this sound may already have started its
+		// own sound on the channel, and that one must keep playing (the line that
+		// follows HBL_Bust60ca on channel 24 in Nancy18 scene 5490)
+		if (!_changeSceneImmediately && g_nancy->_sound->getChannelSerial(_sound.channelID) == _channelSerial) {
 			g_nancy->_sound->stopSound(_sound);
 		}
 
@@ -492,11 +582,27 @@ void PlaySoundMultiHS::execute() {
 
 void StopSound::readData(Common::SeekableReadStream &stream) {
 	_channelID = stream.readUint16LE();
-	_sceneChange.readData(stream);
+
+	if (g_nancy->getGameType() >= kGameTypeNancy16) {
+		// Nancy16 cut the scene change down to its scene and frame IDs
+		_sceneChange._sceneChange.sceneID = stream.readUint16LE();
+		_sceneChange._sceneChange.frameID = stream.readUint16LE();
+		_sceneChange._sceneChange.continueSceneSound = kContinueSceneSound;
+		_sceneChange._sceneChange.listenerFrontVector.set(0, 0, 1);
+		_sceneChange._flag.label = stream.readSint16LE();
+		_sceneChange._flag.flag = stream.readUint16LE();
+	} else {
+		_sceneChange.readData(stream);
+	}
 }
 
 void StopSound::execute() {
-	g_nancy->_sound->stopSound(_channelID);
+	Common::Array<byte> channels;
+	getChannels(_channelID, channels);
+	for (byte id : channels) {
+		g_nancy->_sound->stopSound(id);
+	}
+
 	_sceneChange.execute();
 }
 
@@ -686,6 +792,12 @@ void ConcatMultiSound::execute() {
 		}
 
 		if (!_soundStarted) {
+			// Wait for the channel to fall silent, even when the sound playing on it
+			// belongs to another record (e.g. Nancy14 scenes 0 -> 6401)
+			if (g_nancy->_sound->isSoundPlaying(_sound.channelID)) {
+				break;
+			}
+
 			startCurrentSound();
 			_soundStarted = true;
 		} else {

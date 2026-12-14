@@ -34,6 +34,10 @@
 
 extern "C" {
 
+// Plugin-local DSO handle, so that __cxa_finalize() in module_stop() only runs
+// this plugin's destructors and not the main executable's.
+void *__dso_handle __attribute__((visibility("hidden"))) = &__dso_handle;
+
 int32 PLUGIN_getVersion();
 int32 PLUGIN_getType();
 int32 PLUGIN_getTypeVersion();
@@ -46,10 +50,6 @@ static PSP2FunctionPointers PSP2Functions = {
 	PLUGIN_getTypeVersion,
 	PLUGIN_getObject,
 };
-
-// hacks to make libc work
-//void* __dso_handle = (void*) &__dso_handle;
-extern void *__dso_handle __attribute__((weak));
 
 /* These magic symbols are provided by the linker.  */
 extern void (*__preinit_array_start []) (void) __attribute__((weak));
@@ -83,17 +83,13 @@ static void __libc_fini_array(void) {
 }
 
 int module_stop(SceSize argc, const void *args) {
-	if (&__dso_handle != nullptr) {
-		__cxxabiv1::__cxa_finalize(&__dso_handle);
-	}
+	__cxxabiv1::__cxa_finalize(&__dso_handle);
 	__libc_fini_array();
 	return SCE_KERNEL_STOP_SUCCESS;
 }
 
 int module_exit() {
-	if (&__dso_handle != nullptr) {
-		__cxxabiv1::__cxa_finalize(&__dso_handle);
-	}
+	__cxxabiv1::__cxa_finalize(&__dso_handle);
 	__libc_fini_array();
 	return SCE_KERNEL_STOP_SUCCESS;
 }

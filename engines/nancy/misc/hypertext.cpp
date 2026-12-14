@@ -22,7 +22,8 @@
 
 #include "engines/nancy/nancy.h"
 #include "engines/nancy/graphics.h"
-#include "engines/nancy/resource.h"
+#include "engines/nancy/resource/resource.h"
+#include "engines/nancy/font.h"
 
 #include "engines/nancy/misc/hypertext.h"
 
@@ -60,12 +61,98 @@ void HypertextParser::setImageName(const Common::Path &name) {
 	_imageName = name;
 }
 
+void HypertextParser::setDefaultTextRGB(byte r, byte g, byte b) {
+	_defaultTextRGB[0] = r;
+	_defaultTextRGB[1] = g;
+	_defaultTextRGB[2] = b;
+	_hasDefaultTextRGB = true;
+}
+
+void HypertextParser::drawTextRun(Graphics::ManagedSurface &surface, const Font *font, const Common::String &text, int x, int y, int width, int colorID, float scale) const {
+	const Graphics::Font *systemFont = font->getSystemFont();
+	if (systemFont && scale < 1.0f) {
+		// Drawn at its own width over a copy of what is under it, then squeezed in place
+		const int textWidth = systemFont->getStringWidth(text);
+		const int textHeight = font->getFontHeight();
+		Common::Rect area(x, y, x + textWidth, y + textHeight);
+		area.clip(Common::Rect(surface.w, surface.h));
+		if (area.isEmpty()) {
+			return;
+		}
+
+		Graphics::ManagedSurface unscaled(area.width(), area.height(), surface.format);
+		unscaled.blitFrom(surface, area, Common::Point());
+		systemFont->drawString(&unscaled, text, 0, 0, area.width(), getColorPixel(font, colorID));
+
+		const int scaledWidth = MAX<int>((int)(area.width() * scale), 1);
+		surface.blitFrom(unscaled, Common::Rect(area.width(), area.height()),
+			Common::Rect(area.left, area.top, area.left + scaledWidth, area.bottom));
+	} else if (systemFont) {
+		systemFont->drawString(&surface, text, x, y, width, getColorPixel(font, colorID));
+	} else {
+		font->drawString(&surface, text, x, y, width, colorID);
+	}
+}
+
+uint32 HypertextParser::getColorPixel(const Font *font, int colorID) const {
+	if (colorID == kDefaultRGB) {
+		return _fullSurface.format.ARGBToColor(255, _defaultTextRGB[0], _defaultTextRGB[1], _defaultTextRGB[2]);
+	}
+
+	if (font->getSystemFont()) {
+		return g_nancy->_graphics->getFontColor(colorID, _fullSurface.format, _fontColorState);
+	}
+
+	return font->getColorPixel(colorID);
+}
+
 static uint lineStep(const Font *font) {
+	// Nancy16+ system fonts put their lines right under each other
+	if (font->getSystemFont()) {
+		return font->getFontHeight();
+	}
+
 	if (g_nancy->getGameType() >= kGameTypeNancy10) {
 		const uint h = font->getLineHeight();
 		return h + h / 9;
 	}
 	return font->getFontHeight();
+}
+
+// Breaks the lines only between words; a word too long for the width stays whole
+// and runs past it. The lines are measured in the widths of the font the game
+// asked for, so they break where they do in the game.
+static void wrapWholeWords(const Font *font, const Common::String &text, int maxWidth, Common::Array<Common::String> &lines) {
+	Common::String line;
+	uint pos = 0;
+	while (pos < text.size()) {
+		if (text[pos] == '\n') {
+			lines.push_back(line);
+			line.clear();
+			++pos;
+			continue;
+		}
+
+		// The spaces before a word go with it
+		uint end = pos;
+		while (end < text.size() && text[end] == ' ') {
+			++end;
+		}
+		while (end < text.size() && text[end] != ' ' && text[end] != '\n') {
+			++end;
+		}
+
+		Common::String word = text.substr(pos, end - pos);
+		if (!line.empty() && font->getStringWidth(line + word) * font->getWidthScale() > maxWidth) {
+			lines.push_back(line);
+			line.clear();
+		}
+
+		line += word;
+		pos = end;
+	}
+
+	lines.push_back(line);
 }
 
 void HypertextParser::drawAllText(const Common::Rect &textBounds, uint leftOffsetNonNewline, uint fontID, uint highlightFontID) {
@@ -211,20 +298,28 @@ void HypertextParser::drawAllText(const Common::Rect &textBounds, uint leftOffse
 
 					metaInfo.push({MetaInfo::kColor, numNonSpaceChars, (byte)(curToken[1] - '0')});
 					continue;
-				case 'f' :
+				case 'f' : {
 					// Font token
-					// This selects a specific font ID for the following text
-					if (curToken.size() != 2) {
+					// This selects a specific font ID for the following text. The credits
+					// of Dossier1 are in font 27.
+					if (curToken.size() != 2 && !(curToken.size() == 3 && Common::isDigit(curToken[2]))) {
 						break;
+					}
+
+					const uint newFontID = atoi(curToken.c_str() + 1);
+					if (!g_nancy->_graphics->getFont(newFontID)) {
+						warning("Text tag <%s> selects a font that doesn't exist", curToken.c_str());
+						continue;
 					}
 
 					// A font set before any text also applies to word wrapping
 					if (numNonSpaceChars == 0) {
-						curFontID = curToken[1] - '0';
+						curFontID = newFontID;
 					}
 
-					metaInfo.push({MetaInfo::kFont, numNonSpaceChars, (byte)(curToken[1] - '0')});
+					metaInfo.push({MetaInfo::kFont, numNonSpaceChars, (byte)newFontID});
 					continue;
+				}
 				case 'j' : {
 					// Justification: <jl>, <jr> or <jc>
 					if (curToken.size() != 2) {
@@ -294,7 +389,12 @@ void HypertextParser::drawAllText(const Common::Rect &textBounds, uint leftOffse
 			assert(mark);
 			maxWidth -= mark->_markSrcs[0].width();
 		}
-		font->wordWrap(currentLine, maxWidth, wrappedLines, 0);
+
+		if (_keepsWordsWhole) {
+			wrapWholeWords(font, currentLine, maxWidth, wrappedLines);
+		} else {
+			font->wordWrap(currentLine, maxWidth, wrappedLines, 0);
+		}
 
 		// Setup most of the hotspot; textbox
 		if (hasHotspot) {
@@ -311,8 +411,8 @@ void HypertextParser::drawAllText(const Common::Rect &textBounds, uint leftOffse
 		// Go through the wrapped lines and draw them, making sure to
 		// respect color tokens
 		uint totalCharsDrawn = 0;
-		byte colorID = _defaultTextColor;
-		uint justification = kJustifyLeft;
+		int colorID = _hasDefaultTextRGB ? kDefaultRGB : (int)_defaultTextColor;
+		uint justification = _defaultJustification;
 		bool underline = false;
 		uint numNewlineTokens = 0;
 		uint horizontalOffset = 0;
@@ -322,11 +422,7 @@ void HypertextParser::drawAllText(const Common::Rect &textBounds, uint leftOffse
 			horizontalOffset = 0;
 			newLineStart = false;
 
-			// Draw images
-			if (newlineTokens.empty()) {
-				warning("HypertextParser::drawAllText():: newlineTokens list was empty at line %u out of %u wrapped lines", lineNumber+1, wrappedLines.size());
-			}
-
+			// Draw images. Lines wrapped past the last newline token don't start a new line.
 			if (!newlineTokens.empty() && newlineTokens.front() <= totalCharsDrawn) {
 				newlineTokens.pop();
 				newLineStart = true;
@@ -363,7 +459,7 @@ void HypertextParser::drawAllText(const Common::Rect &textBounds, uint leftOffse
 				line.deleteLastChar();
 			}
 
-			while (line.firstChar() == ' ') {
+			while (!_keepsLeadingSpaces && line.firstChar() == ' ') {
 				line.deleteChar(0);
 			}
 
@@ -379,6 +475,7 @@ void HypertextParser::drawAllText(const Common::Rect &textBounds, uint leftOffse
 			}
 
 			bool newWrappedLine = true; // Used to ensure color/font changes don't mess up hotspots
+			float lineScale = 1.0f;
 			while (!line.empty()) {
 				Common::String subLine;
 
@@ -470,6 +567,16 @@ void HypertextParser::drawAllText(const Common::Rect &textBounds, uint leftOffse
 					}
 				}
 
+				// The lines are broken where they would end in the narrower font of the
+				// original, so one that is too wide in the substitute font gets squeezed
+				if (newWrappedLine && _keepsWordsWhole && font->getWidthScale() < 1.0f) {
+					const int lineWidth = font->getStringWidth(line);
+					const int roomLeft = textBounds.width() - (int)horizontalOffset;
+					if (lineWidth > roomLeft && roomLeft > 0 && lineWidth * font->getWidthScale() <= roomLeft) {
+						lineScale = (float)roomLeft / lineWidth;
+					}
+				}
+
 				uint lineSizeNoSpace = 0;
 				for (uint i = 0; i < line.size(); ++i) {
 					if (!isSpace(line[i])) {
@@ -495,29 +602,22 @@ void HypertextParser::drawAllText(const Common::Rect &textBounds, uint leftOffse
 				// Draw the normal text
 				const int drawX = textBounds.left + horizontalOffset + (newLineStart ? 0 : leftOffsetNonNewline);
 				const int drawY = textBounds.top + _numDrawnLines * lineStep(font) + _imageVerticalOffset;
-				font->drawString(				&_fullSurface,
-												stringToDraw,
-												drawX,
-												drawY,
-												textBounds.width(),
-												colorID);
+				drawTextRun(_fullSurface, font, stringToDraw, drawX, drawY, _keepsWordsWhole ? _fullSurface.w - drawX : textBounds.width(), colorID, lineScale);
 
 				// Underline the segment (the <u> markup toggle) in the text color.
 				if (underline && !stringToDraw.empty()) {
-					const int underlineWidth = font->getStringWidth(stringToDraw);
+					const int underlineWidth = (int)(font->getStringWidth(stringToDraw) * lineScale);
 					const int underlineY = drawY + font->getFontHeight() - 1;
 					_fullSurface.fillRect(Common::Rect(drawX, underlineY, drawX + underlineWidth, underlineY + 1),
-											font->getColorPixel(colorID));
+											getColorPixel(font, colorID));
 				}
 
 				// Then, draw the highlight
 				if (hasHotspot && !_textHighlightSurface.empty()) {
-					highlightFont->drawString(	&_textHighlightSurface,
-												stringToDraw,
-												textBounds.left + horizontalOffset + (newLineStart ? leftOffsetNonNewline : 0),
-												textBounds.top + _numDrawnLines * lineStep(highlightFont) + _imageVerticalOffset,
-												textBounds.width(),
-												colorID);
+					drawTextRun(_textHighlightSurface, highlightFont, stringToDraw,
+								textBounds.left + horizontalOffset + (newLineStart ? leftOffsetNonNewline : 0),
+								textBounds.top + _numDrawnLines * lineStep(highlightFont) + _imageVerticalOffset,
+								textBounds.width(), colorID);
 				}
 
 				// Count number of non-space characters drawn. Used for color.
@@ -540,7 +640,7 @@ void HypertextParser::drawAllText(const Common::Rect &textBounds, uint leftOffse
 				newWrappedLine = false;
 
 				if (subLine.size()) {
-					horizontalOffset += font->getStringWidth(subLine);
+					horizontalOffset += (uint)(font->getStringWidth(subLine) * lineScale);
 				} else {
 					break;
 				}
@@ -550,6 +650,7 @@ void HypertextParser::drawAllText(const Common::Rect &textBounds, uint leftOffse
 
 			// Record the height of the text currently drawn. Used for textbox scrolling
 			_drawnTextHeight = (_numDrawnLines - 1) * lineStep(font) + _imageVerticalOffset;
+			_lastLineStep = lineStep(font);
 		}
 
 		// Draw the footer image(s)

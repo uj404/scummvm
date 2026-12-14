@@ -55,7 +55,17 @@ void ShaderPipeline::activateInternal() {
 	// Disable 3D properties.
 	GL_CALL(glDisable(GL_CULL_FACE));
 	GL_CALL(glDisable(GL_DEPTH_TEST));
+#ifndef PSP2
+	// vitaGL has no dithering (GL_INVALID_ENUM)
 	GL_CALL(glDisable(GL_DITHER));
+#endif
+
+#if !USE_FORCED_GLES2
+	if (OpenGLContext.type == kContextGL) {
+		GL_CALL(glDisable(GL_COLOR_LOGIC_OP));
+		GL_CALL(glDisable(GL_INDEX_LOGIC_OP));
+	}
+#endif
 
 	if (OpenGLContext.multitextureSupported) {
 		GL_CALL(glActiveTexture(GL_TEXTURE0));

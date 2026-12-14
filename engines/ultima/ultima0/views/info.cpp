@@ -74,7 +74,7 @@ void Info::draw() {
 	}
 
 	// Headers
-	s.setColor(255, 0, 128);
+	s.setColor(C_ROSE);
 	s.writeString(Common::Point(6, 2), "Stat's");
 	s.writeString(Common::Point(21, 2), "Weapons");
 	s.writeString(Common::Point(5, 16), "Price     Damage    Item");
@@ -92,7 +92,7 @@ void Info::draw() {
 
 void Info::leave() {
 	const auto &player = g_engine->_player;
-	replaceView(player._level == 0 ? "WorldMap" : "DungeonMap");
+	replaceView(player._level == 0 ? "WorldMap" : "Dungeon");
 }
 
 bool Info::msgAction(const ActionMessage &msg) {
@@ -128,11 +128,12 @@ bool Info::msgGame(const GameMessage &msg) {
 Info::InfoObject::InfoObject(Info *parent, const Common::Point &pt, int id,
 		const Common::String &text) :
 		UIElement("InfoObject", parent), _id(id), _text(text) {
-	setBounds(Gfx::TextRect(pt.x, pt.y, pt.x + text.size(), pt.y));
+	_bounds = Gfx::TextRect(pt.x, pt.y, pt.x + text.size(), pt.y);
 }
 
 void Info::InfoObject::draw() {
 	auto s = getSurface();
+	s.setColor(C_TEXT_DEFAULT);
 	s.writeString(_text);
 }
 

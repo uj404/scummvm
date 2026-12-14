@@ -704,8 +704,19 @@ bool Movie::processInputEvent(LEvent event, int targetId, Common::Point pos) {
 void Movie::processEvent(LEvent event, int targetId) {
 	Common::Queue<LingoEvent> queue;
 	queueEvent(queue, event, targetId);
+
+	// Hold a reference across the dispatch: setCurrentWindow() below drops the
+	// one the engine held, and the handlers we are about to run can close the
+	// window we mean to go back to.
+	Window *savedWindow = _vm->getCurrentWindow();
+	if (savedWindow)
+		savedWindow->incRefCount();
 	_vm->setCurrentWindow(this->getWindow());
 	_lingo->processEvents(queue, false);
+	if (savedWindow) {
+		_vm->setCurrentWindow(savedWindow);
+		savedWindow->decRefCount();
+	}
 }
 
 void Movie::broadcastEvent(LEvent event) {
@@ -721,8 +732,17 @@ void Movie::broadcastEvent(LEvent event) {
 	// the event exactly once, after every behavior.
 	queueEvent(queue, event, 0);
 
+	// Restore the current window after dispatching, holding a reference across
+	// it for the same reason as in processEvent() above.
+	Window *savedWindow = _vm->getCurrentWindow();
+	if (savedWindow)
+		savedWindow->incRefCount();
 	_vm->setCurrentWindow(this->getWindow());
 	_lingo->processEvents(queue, false);
+	if (savedWindow) {
+		_vm->setCurrentWindow(savedWindow);
+		savedWindow->decRefCount();
+	}
 }
 
 void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
@@ -800,18 +820,27 @@ void Lingo::processEvents(Common::Queue<LingoEvent> &queue, bool isInputEvent) {
 }
 
 bool Lingo::processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int channelId, AbstractObject *obj) {
-	_state->currentChannelId = channelId;
-
 	if (!_eventHandlerTypes.contains(event))
 		error("processEvent: Unknown event %d", event);
 
-
 	if (g_director->getVersion() >= 600 && st == kScoreScript && obj) {
 		if (obj->getMethod(_eventHandlerTypes[event]).type != VOIDSYM) {
+			LingoState *state = _state;
+			int prevChannelId = state->currentChannelId;
+			ScriptType prevScriptType = state->currentScriptType;
+			state->currentChannelId = channelId;
+			state->currentScriptType = st;
+
 			g_director->getCurrentMovie()->_currentSpriteNum = channelId;
 			push(Datum(obj));
 			LC::call(_eventHandlerTypes[event], 1, false);
-			return execute();
+			bool res = execute();
+
+			if (_state == state) {
+				state->currentChannelId = prevChannelId;
+				state->currentScriptType = prevScriptType;
+			}
+			return res;
 		} else {
 			return true;
 		}
@@ -821,6 +850,12 @@ bool Lingo::processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int
 	int nargs = 0;
 
 	if (script && script->_eventHandlers.contains(event)) {
+		LingoState *state = _state;
+		int prevChannelId = state->currentChannelId;
+		ScriptType prevScriptType = state->currentScriptType;
+		state->currentChannelId = channelId;
+		state->currentScriptType = st;
+
 		debugC(1, kDebugEvents, "Lingo::processEvent(%s, %s, %s): executing event handler", _eventHandlerTypes[event], scriptType2str(st), scriptId.asString().c_str());
 		g_debugger->eventHook(event);
 
@@ -833,7 +868,13 @@ bool Lingo::processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int
 		}
 
 		LC::call(script->_eventHandlers[event], nargs, false);
-		return execute();
+		bool res = execute();
+
+		if (_state == state) {
+			state->currentChannelId = prevChannelId;
+			state->currentScriptType = prevScriptType;
+		}
+		return res;
 	} else {
 		debugC(9, kDebugEvents, "Lingo::processEvent(%s, %s, %s): no handler", _eventHandlerTypes[event], scriptType2str(st), scriptId.asString().c_str());
 	}

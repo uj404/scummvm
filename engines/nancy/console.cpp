@@ -19,6 +19,7 @@
  *
  */
 
+#include "common/algorithm.h"
 #include "common/system.h"
 #include "common/events.h"
 #include "common/config-manager.h"
@@ -32,10 +33,10 @@
 #include "engines/nancy/movieplayer.h"
 #include "engines/nancy/nancy.h"
 #include "engines/nancy/console.h"
-#include "engines/nancy/resource.h"
+#include "engines/nancy/resource/resource.h"
 #include "engines/nancy/sound.h"
-#include "engines/nancy/cif.h"
-#include "engines/nancy/iff.h"
+#include "engines/nancy/resource/cif.h"
+#include "engines/nancy/resource/iff.h"
 #include "engines/nancy/input.h"
 #include "engines/nancy/graphics.h"
 
@@ -43,9 +44,17 @@
 
 #include "engines/nancy/action/actionrecord.h"
 
+#include "engines/nancy/ui/ndui/manager.h"
+
+#ifdef ENABLE_NANCY_V4
+#include "engines/nancy/script/record.h"
+#include "engines/nancy/script/scenecontext.h"
+#endif
+
 namespace Nancy {
 
 NancyConsole::NancyConsole() : GUI::Debugger() {
+	registerCmd("help", WRAP_METHOD(NancyConsole, Cmd_help));
 	registerCmd("load_cal", WRAP_METHOD(NancyConsole, Cmd_loadCal));
 	registerCmd("cif_export", WRAP_METHOD(NancyConsole, Cmd_cifExport));
 	registerCmd("ciftree_export", WRAP_METHOD(NancyConsole, Cmd_ciftreeExport));
@@ -61,6 +70,15 @@ NancyConsole::NancyConsole() : GUI::Debugger() {
 	registerCmd("load_scene", WRAP_METHOD(NancyConsole, Cmd_loadScene));
 	registerCmd("scene_id", WRAP_METHOD(NancyConsole, Cmd_sceneID));
 	registerCmd("list_actionrecords", WRAP_METHOD(NancyConsole, Cmd_listActionRecords));
+#ifdef ENABLE_NANCY_V4
+	registerCmd("list_records", WRAP_METHOD(NancyConsole, Cmd_listRecords));
+	registerCmd("script_export", WRAP_METHOD(NancyConsole, Cmd_scriptExport));
+	registerCmd("list_managers", WRAP_METHOD(NancyConsole, Cmd_listManagers));
+	registerCmd("cheat_mode", WRAP_METHOD(NancyConsole, Cmd_cheatMode));
+	registerCmd("list_vars", WRAP_METHOD(NancyConsole, Cmd_listVars));
+	registerCmd("get_var", WRAP_METHOD(NancyConsole, Cmd_getVar));
+	registerCmd("set_var", WRAP_METHOD(NancyConsole, Cmd_setVar));
+#endif
 	registerCmd("actionrecord_export", WRAP_METHOD(NancyConsole, Cmd_actionRecordExport));
 	registerCmd("scan_ar_type", WRAP_METHOD(NancyConsole, Cmd_scanForActionRecordType));
 	registerCmd("list_includes", WRAP_METHOD(NancyConsole, Cmd_listIncludes));
@@ -69,6 +87,7 @@ NancyConsole::NancyConsole() : GUI::Debugger() {
 	registerCmd("set_eventflags", WRAP_METHOD(NancyConsole, Cmd_setEventFlags));
 	registerCmd("get_inventory", WRAP_METHOD(NancyConsole, Cmd_getInventory));
 	registerCmd("set_inventory", WRAP_METHOD(NancyConsole, Cmd_setInventory));
+	registerCmd("hold_item", WRAP_METHOD(NancyConsole, Cmd_holdItem));
 	registerCmd("get_money", WRAP_METHOD(NancyConsole, Cmd_getMoney));
 	registerCmd("set_money", WRAP_METHOD(NancyConsole, Cmd_setMoney));
 	registerCmd("get_player_time", WRAP_METHOD(NancyConsole, Cmd_getPlayerTime));
@@ -76,10 +95,85 @@ NancyConsole::NancyConsole() : GUI::Debugger() {
 	registerCmd("get_difficulty", WRAP_METHOD(NancyConsole, Cmd_getDifficulty));
 	registerCmd("set_difficulty", WRAP_METHOD(NancyConsole, Cmd_setDifficulty));
 	registerCmd("sound_info", WRAP_METHOD(NancyConsole, Cmd_soundInfo));
+	registerCmd("stop_sound", WRAP_METHOD(NancyConsole, Cmd_stopSound));
 	registerCmd("debug_hotspots", WRAP_METHOD(NancyConsole, Cmd_showHotspots));
+	registerCmd("ui_control", WRAP_METHOD(NancyConsole, Cmd_uiControl));
 }
 
 NancyConsole::~NancyConsole() {}
+
+bool NancyConsole::Cmd_help(int argc, const char **argv) {
+	debugPrintf("Most commands show their usage when run without arguments.\n");
+	debugPrintf("\n");
+	debugPrintf("General\n");
+	debugPrintf("-------\n");
+	debugPrintf(" exit / quit - Closes the console\n");
+	debugPrintf(" clear / cls - Clears the console\n");
+	debugPrintf(" debuglevel - Shows or sets the debug level\n");
+	debugPrintf(" debugflag_list - Lists the debug flags and whether they are on\n");
+	debugPrintf(" debugflag_enable - Turns a debug flag on\n");
+	debugPrintf(" debugflag_disable - Turns a debug flag off\n");
+	debugPrintf("\n");
+	debugPrintf("Resources\n");
+	debugPrintf("---------\n");
+	debugPrintf(" load_cal - Loads a .cal file, so its resources can be used\n");
+	debugPrintf(" cif_list - Lists the resources of a type in a ciftree\n");
+	debugPrintf(" cif_info - Shows information about a resource\n");
+	debugPrintf(" cif_export - Exports a resource to a .cif file\n");
+	debugPrintf(" ciftree_export - Exports resources into a new ciftree\n");
+	debugPrintf(" chunk_list - Lists the chunks of an IFF file\n");
+	debugPrintf(" chunk_export - Exports a chunk of an IFF file\n");
+	debugPrintf(" chunk_hexdump - Shows the bytes of a chunk of an IFF file\n");
+	debugPrintf(" show_image - Draws an image on the screen\n");
+	debugPrintf(" export_image - Exports an image to a file\n");
+	debugPrintf(" play_video - Plays a video\n");
+	debugPrintf(" play_sound - Plays a sound\n");
+	debugPrintf("\n");
+	debugPrintf("Scenes and action records\n");
+	debugPrintf("-------------------------\n");
+	debugPrintf(" scene_id - Shows the current scene and frame\n");
+	debugPrintf(" load_scene - Goes to a scene\n");
+	debugPrintf(" list_actionrecords - Lists the action records of the current or a given scene\n");
+	debugPrintf(" actionrecord_export - Exports an action record to a file\n");
+	debugPrintf(" scan_ar_type - Finds the scenes with action records of a type\n");
+	debugPrintf(" list_includes - Lists the files that a scene includes\n");
+	debugPrintf(" find_include - Lists the scenes that include a file\n");
+	debugPrintf(" debug_hotspots - Shows or hides the outlines of the hotspots\n");
+	debugPrintf("\n");
+	debugPrintf("Game state\n");
+	debugPrintf("----------\n");
+	debugPrintf(" get_eventflags - Shows the event flags, or the given ones\n");
+	debugPrintf(" set_eventflags - Sets event flags, by label or name\n");
+	debugPrintf(" get_inventory - Shows which items the player has\n");
+	debugPrintf(" set_inventory - Gives or takes inventory items\n");
+	debugPrintf(" hold_item - Puts an item in the player's hand, or puts it away\n");
+	debugPrintf(" get_money - Shows the money of the player\n");
+	debugPrintf(" set_money - Sets the money of the player\n");
+	debugPrintf(" get_player_time - Shows the in-game time\n");
+	debugPrintf(" set_player_time - Sets the in-game time\n");
+	debugPrintf(" get_difficulty - Shows the difficulty level\n");
+	debugPrintf(" set_difficulty - Sets the difficulty level\n");
+	debugPrintf("\n");
+	debugPrintf("Sound and UI\n");
+	debugPrintf("------------\n");
+	debugPrintf(" sound_info - Lists the sounds playing on each channel\n");
+	debugPrintf(" stop_sound - Stops the sounds playing on the given channels\n");
+	debugPrintf(" ui_control - Shows, hides, enables or disables a UI control (Nancy16 and later)\n");
+#ifdef ENABLE_NANCY_V4
+	debugPrintf("\n");
+	debugPrintf("Scripts (Nancy19 and later)\n");
+	debugPrintf("---------------------------\n");
+	debugPrintf(" list_records - Lists the records of the scene scripts\n");
+	debugPrintf(" script_export - Exports a script, as compiled Lua\n");
+	debugPrintf(" list_vars - Lists the script variables and their values\n");
+	debugPrintf(" get_var - Shows a script variable\n");
+	debugPrintf(" set_var - Sets a script variable\n");
+	debugPrintf(" cheat_mode - Turns the cheat mode of the scripts on or off (Nancy20 and later)\n");
+	debugPrintf(" list_managers - Lists the managers of the scripts (Nancy22 and later)\n");
+#endif
+	debugPrintf("\n");
+	return true;
+}
 
 void NancyConsole::postEnter() {
 	GUI::Debugger::postEnter();
@@ -457,18 +551,23 @@ bool NancyConsole::Cmd_loadScene(int argc, const char **argv) {
 		return true;
 	}
 
-	Common::Path sceneName(Common::String::format("S%s", argv[1]));
-	IFF *iff = g_nancy->_resource->loadIFF(sceneName);
-	if (!iff) {
-		debugPrintf("Invalid scene S%s\n", argv[1]);
-		return true;
+	// Nancy19 and later scenes are scripts, and one that can't be loaded leaves
+	// the player where they are
+	if (g_nancy->getGameType() < kGameTypeNancy19) {
+		Common::Path sceneName(Common::String::format("S%s", argv[1]));
+		IFF *iff = g_nancy->_resource->loadIFF(sceneName);
+		if (!iff) {
+			debugPrintf("Invalid scene S%s\n", argv[1]);
+			return true;
+		}
+
+		delete iff;
 	}
 
 	SceneChangeDescription scene;
 	scene.sceneID = (uint16)atoi(argv[1]);
 	NancySceneState.changeScene(scene);
 	NancySceneState.setState(State::Scene::kLoad);
-	delete iff;
 	return cmdExit(0, nullptr);
 }
 
@@ -479,6 +578,13 @@ bool NancyConsole::Cmd_sceneID(int argc, const char **argv) {
 	}
 
 	debugPrintf("Scene: %u, Frame: %i \n", NancySceneState.getSceneInfo().sceneID, NancySceneState.getSceneInfo().frameID);
+
+	// Scenes can go by name from Lights, Camera, Curses on. These keep the number
+	// of the last numbered scene.
+	if (g_nancy->getGameType() >= kGameTypeNancyDossier1) {
+		debugPrintf("Scene name: %s\n", NancySceneState.getMainSceneName().c_str());
+	}
+
 	return true;
 }
 
@@ -525,15 +631,36 @@ static uint numPlayerCharacters() {
 		return 1;
 	}
 
+	// Nancy26 has no characters to pick from, and a single inventory
 	const PCUI *pcui = GetEngineData(PCUI);
-	return pcui ? MIN<uint>(pcui->characters.size(), kMaxPlayerCharacters) : 1;
+	return pcui && !pcui->characters.empty() ? MIN<uint>(pcui->characters.size(), kMaxPlayerCharacters) : 1;
+}
+
+// The name of an inventory item, from wherever the game keeps it: the inventory
+// data, Nancy17's item table, or Nancy16's list of names next to the event flags
+static Common::String inventoryItemName(uint itemID) {
+	const INV *inventoryData = GetEngineData(INV);
+	if (inventoryData) {
+		return itemID < inventoryData->itemDescriptions.size() ? inventoryData->itemDescriptions[itemID].name : "Invalid";
+	}
+
+	const INVD *itemTable = GetEngineData(INVD);
+	if (itemTable) {
+		for (const INVD::Item &item : itemTable->items) {
+			if (item.id == (int16)itemID) {
+				return item.name;
+			}
+		}
+
+		return "Invalid";
+	}
+
+	const EVNT *names = (const EVNT *)g_nancy->getEngineData("EVNT");
+	return names && itemID < names->itemNames.size() ? names->itemNames[itemID] : "Invalid";
 }
 
 void NancyConsole::recursePrintDependencies(const Action::DependencyRecord &record) {
 	using namespace Action;
-
-	auto *inventoryData = GetEngineData(INV);
-	assert(inventoryData);
 
 	for (const DependencyRecord &dep : record.children) {
 		debugPrintf("\n\t\t");
@@ -544,9 +671,7 @@ void NancyConsole::recursePrintDependencies(const Action::DependencyRecord &reco
 		case DependencyType::kInventory:
 			debugPrintf("kInventory, item %u, %s, %s",
 				dep.label,
-				(uint16)dep.label < inventoryData->itemDescriptions.size() ?
-					inventoryData->itemDescriptions[dep.label].name.c_str() :
-					"Invalid",
+				inventoryItemName((uint16)dep.label).c_str(),
 				dep.condition == g_nancy->_true ? "true" : "false");
 
 			// Nancy15+ can ask about a character other than the one being played
@@ -582,12 +707,15 @@ void NancyConsole::recursePrintDependencies(const Action::DependencyRecord &reco
 				dep.milliseconds);
 			break;
 		case DependencyType::kElapsedPlayerTime:
-			debugPrintf("kPlayerTime, player time %s %i hours, %i minutes, %i seconds, %i milliseconds",
-				dep.condition == 0 ? "at or after" : (dep.condition == 1 ? "at or before" : (dep.condition == 2 ? "equals" : "between")),
-				dep.hours,
-				dep.minutes,
-				dep.seconds,
-				dep.milliseconds);
+			if (dep.condition == 3) {
+				// A range keeps its end in the seconds and milliseconds fields
+				debugPrintf("kPlayerTime, player time between %i:%02i and %i:%02i",
+					dep.hours, dep.minutes, dep.seconds, dep.milliseconds);
+			} else {
+				debugPrintf("kPlayerTime, player time %s %i:%02i",
+					dep.condition == 0 ? "at or after" : (dep.condition == 1 ? "at or before" : "equals"),
+					dep.hours, dep.minutes);
+			}
 			break;
 		case DependencyType::kSceneCount:
 			debugPrintf("kSceneCount, scene ID %i, hit count %s %i",
@@ -601,7 +729,7 @@ void NancyConsole::recursePrintDependencies(const Action::DependencyRecord &reco
 		case DependencyType::kCursorType:
 			debugPrintf("kCursorType, item %u, %s",
 				dep.label,
-				inventoryData->itemDescriptions[dep.label].name.c_str());
+				inventoryItemName((uint16)dep.label).c_str());
 			break;
 		case DependencyType::kPlayerTOD:
 			debugPrintf("kPlayerTOD, %s",
@@ -611,9 +739,24 @@ void NancyConsole::recursePrintDependencies(const Action::DependencyRecord &reco
 			if (g_nancy->getGameType() >= kGameTypeNancy14) {
 				// Repurposed as a value-table test in Nancy14
 				static const char *const comparisons[] = { "==", ">", ">=", "<", "<=" };
-				debugPrintf("kValueTest, value %u %s %i", dep.label,
-					dep.condition < ARRAYSIZE(comparisons) ? comparisons[dep.condition] : "?",
-					dep.milliseconds);
+				const char *comparison = dep.condition < ARRAYSIZE(comparisons) ? comparisons[dep.condition] : "?";
+				const TableData *table = State::Scene::hasInstance() ?
+					(const TableData *)NancySceneState.getPuzzleData(TableData::getTag()) : nullptr;
+
+				if (g_nancy->getGameType() >= kGameTypeNancy16 && table) {
+					// Nancy16 compares against another value when the hours field is 1; values
+					// are indexed with a byte, and the last one is the day. Show what they hold.
+					if (dep.hours == 1) {
+						debugPrintf("kValueTest, value %u (now %i) %s value %u (now %i)", (byte)dep.label,
+							table->getValueOrZero((byte)dep.label), comparison,
+							(byte)dep.milliseconds, table->getValueOrZero((byte)dep.milliseconds));
+					} else {
+						debugPrintf("kValueTest, value %u (now %i) %s %i", (byte)dep.label,
+							table->getValueOrZero((byte)dep.label), comparison, dep.milliseconds);
+					}
+				} else {
+					debugPrintf("kValueTest, value %u %s %i", dep.label, comparison, dep.milliseconds);
+				}
 			} else {
 				debugPrintf("kTimerLessThanDependencyTime");
 			}
@@ -628,7 +771,7 @@ void NancyConsole::recursePrintDependencies(const Action::DependencyRecord &reco
 			debugPrintf("kClosedCaptioning, %s", dep.condition == 2 ? "true" : "false");
 			break;
 		case DependencyType::kSound:
-			debugPrintf("kSound, channel %i", dep.condition);
+			debugPrintf("kSound, channel %i, %s", dep.label, dep.condition == 1 ? "playing" : "not playing");
 			break;
 		case DependencyType::kOpenParenthesis:
 			debugPrintf("((((((((\n");
@@ -655,6 +798,297 @@ void NancyConsole::recursePrintDependencies(const Action::DependencyRecord &reco
 		debugPrintf("\n\t\t\torFlag == %s", dep.orFlag == true ? "true" : "false");
 	}
 }
+
+// The whole numbers that the scripts of Nancy19 and later keep in VarTable; null
+// outside of a scene and in the older games
+static ScriptValueData *getScriptValues() {
+	if (g_nancy->getGameType() < kGameTypeNancy19 || g_nancy->getState() != NancyState::kScene) {
+		return nullptr;
+	}
+
+	return (ScriptValueData *)NancySceneState.getPuzzleData(ScriptValueData::getTag());
+}
+
+#ifdef ENABLE_NANCY_V4
+// The records of the scripted scenes: those of every stream, or with the fields
+// the scripts gave them, those of one stream or one record of it
+bool NancyConsole::Cmd_listRecords(int argc, const char **argv) {
+	if (argc > 3) {
+		debugPrintf("Lists the records of the scene scripts, in Nancy19 and later.\n");
+		debugPrintf("Usage: %s [stream] [record name or kind]\n", argv[0]);
+		debugPrintf("Without a stream, the records of every stream are listed; with one, also their fields.\n");
+		debugPrintf("The main scene is the stream %s.\n", State::SceneStreamManager::getMainStreamName());
+		return true;
+	}
+
+	if (g_nancy->getGameType() < kGameTypeNancy19) {
+		debugPrintf("This game has action records; use list_actionrecords\n");
+		return true;
+	}
+
+	if (g_nancy->getState() != NancyState::kScene) {
+		debugPrintf("Not in the kScene state\n");
+		return true;
+	}
+
+	State::SceneStreamManager &streams = NancySceneState.getStreams();
+	Common::Array<Common::String> streamNames;
+	if (argc >= 2) {
+		streamNames.push_back(argv[1]);
+	} else {
+		streams.getStreamNames(streamNames, true);
+	}
+
+	const bool showsFields = argc >= 2;
+	const Common::String wantedRecord = argc == 3 ? argv[2] : "";
+
+	for (const Common::String &streamName : streamNames) {
+		Script::SceneContext *context = nullptr;
+		if (streamName.equalsIgnoreCase(State::SceneStreamManager::getMainStreamName())) {
+			context = NancySceneState.getScriptScene();
+		} else {
+			State::SceneStream *stream = streams.find(streamName);
+			context = stream ? stream->getScriptScene() : nullptr;
+		}
+
+		if (!context) {
+			debugPrintf("No running stream %s\n", streamName.c_str());
+			continue;
+		}
+
+		const Common::Array<Script::Record *> &records = context->getRecords();
+		debugPrintf("%s, scene %s: %u records\n", streamName.c_str(), context->getSceneName().c_str(), records.size());
+
+		for (uint i = 0; i < records.size(); ++i) {
+			Script::Record *record = records[i];
+			const Common::String globalName = context->findGlobalName(record);
+
+			// "ND.MovieAR" is a Movie
+			Common::String typeName = record->getTypeName();
+			if (typeName.hasPrefix("ND.")) {
+				typeName.erase(0, 3);
+			}
+
+			if (typeName.hasSuffix("AR")) {
+				typeName.erase(typeName.size() - 2);
+			}
+
+			// A record is asked for by its name, or by its kind
+			if (!wantedRecord.empty() && !globalName.equalsIgnoreCase(wantedRecord) && !typeName.equalsIgnoreCase(wantedRecord)) {
+				continue;
+			}
+
+			const char *state = "inactive";
+			if (record->isDone()) {
+				state = "done";
+			} else if (record->isActive()) {
+				state = record->hasStarted() ? "running" : "active";
+			}
+
+			debugPrintf("  %u: %s %s (%s, z %g)\n", i, typeName.c_str(),
+				globalName.empty() ? "-" : globalName.c_str(), state, record->getZ());
+
+			if (showsFields) {
+				Common::Array<Common::String> fields;
+				record->describeFields(fields);
+				record->describeState(fields);
+				for (const Common::String &field : fields) {
+					debugPrintf("      %s\n", field.c_str());
+				}
+			}
+		}
+
+		debugPrintf("\n");
+	}
+
+	return true;
+}
+
+bool NancyConsole::Cmd_listVars(int argc, const char **argv) {
+	if (argc != 1) {
+		debugPrintf("Lists the variables of the scripts of Nancy19 and later, with their values.\n");
+		debugPrintf("Nancy1New and later name all of theirs. The older games only have the\n");
+		debugPrintf("ones their scripts have set so far.\n");
+		debugPrintf("Usage: %s\n", argv[0]);
+		return true;
+	}
+
+	const ScriptValueData *values = getScriptValues();
+	if (!values) {
+		debugPrintf("Script variables are only available in a scene of Nancy19 and later\n");
+		return true;
+	}
+
+	Common::Array<Common::String> names;
+	if (g_nancy->getGameType() >= kGameTypeNancy1New) {
+		const ScriptBootData *boot = GetEngineData(ScriptBootData);
+		for (const auto &name : boot->valueNames) {
+			names.push_back(name._key);
+		}
+	} else {
+		for (const auto &value : values->values) {
+			names.push_back(value._key);
+		}
+	}
+
+	Common::sort(names.begin(), names.end());
+	for (const Common::String &name : names) {
+		debugPrintf("%s = %d\n", name.c_str(), values->values.getValOrDefault(name, 0));
+	}
+
+	return true;
+}
+
+bool NancyConsole::Cmd_getVar(int argc, const char **argv) {
+	if (argc != 2) {
+		debugPrintf("Prints a variable of the scripts of Nancy19 and later.\n");
+		debugPrintf("Usage: %s <name>\n", argv[0]);
+		return true;
+	}
+
+	const ScriptValueData *values = getScriptValues();
+	if (!values) {
+		debugPrintf("Script variables are only available in a scene of Nancy19 and later\n");
+		return true;
+	}
+
+	debugPrintf("%s = %d\n", argv[1], values->values.getValOrDefault(argv[1], 0));
+	return true;
+}
+
+bool NancyConsole::Cmd_setVar(int argc, const char **argv) {
+	if (argc != 3) {
+		debugPrintf("Sets a variable of the scripts of Nancy19 and later.\n");
+		debugPrintf("Usage: %s <name> <value>\n", argv[0]);
+		debugPrintf("For example, %s totalScore 500000 sets the score of the Dossier games.\n", argv[0]);
+		return true;
+	}
+
+	ScriptValueData *values = getScriptValues();
+	if (!values) {
+		debugPrintf("Script variables are only available in a scene of Nancy19 and later\n");
+		return true;
+	}
+
+	// Nancy1New and later name all their variables in their boot scripts
+	if (g_nancy->getGameType() >= kGameTypeNancy1New) {
+		const ScriptBootData *boot = GetEngineData(ScriptBootData);
+		if (!boot->valueNames.contains(argv[1])) {
+			debugPrintf("This game has no variable named %s\n", argv[1]);
+			return true;
+		}
+	}
+
+	values->values.setVal(argv[1], atoi(argv[2]));
+	debugPrintf("%s = %d\n", argv[1], values->values.getVal(argv[1]));
+	return true;
+}
+
+// Nancy20: the cheat mode of the original, which the scripts ask for with
+// Game.cheatMode. It turns on views made for debugging the puzzles, like the
+// physics shapes of the Nancy22 driving game (Q).
+bool NancyConsole::Cmd_cheatMode(int argc, const char **argv) {
+	bool isOn = !NancySceneState.isCheatMode();
+	if (argc == 2 && !scumm_stricmp(argv[1], "on")) {
+		isOn = true;
+	} else if (argc == 2 && !scumm_stricmp(argv[1], "off")) {
+		isOn = false;
+	} else if (argc != 1) {
+		debugPrintf("Turns the cheat mode of the scripts of Nancy20 and later on or off.\n");
+		debugPrintf("Usage: %s [on|off]\n", argv[0]);
+		debugPrintf("Without an argument, toggles it.\n");
+		return true;
+	}
+
+	NancySceneState.setCheatMode(isOn);
+	debugPrintf("Cheat mode is %s\n", isOn ? "on" : "off");
+	return true;
+}
+
+// Nancy22: the managers the scripts registered with Log:AddManager, or what one
+// of them gives about itself. The original shows these in its cheat dialog.
+bool NancyConsole::Cmd_listManagers(int argc, const char **argv) {
+	if (argc > 2) {
+		debugPrintf("Lists the managers of the scripts, in Nancy22 and later.\n");
+		debugPrintf("Usage: %s [manager name]\n", argv[0]);
+		debugPrintf("With a name, prints what the manager says about itself.\n");
+		return true;
+	}
+
+	if (g_nancy->getGameType() < kGameTypeNancy22) {
+		debugPrintf("Managers are used from Nancy22 onwards\n");
+		return true;
+	}
+
+	if (g_nancy->getState() != NancyState::kScene) {
+		debugPrintf("Not in the kScene state\n");
+		return true;
+	}
+
+	// The managers all run in a stream of their own
+	State::SceneStream *stream = NancySceneState.getStreams().find(State::SceneStreamManager::getManagerStreamName());
+	Script::SceneContext *context = stream ? stream->getScriptScene() : nullptr;
+	if (!context) {
+		debugPrintf("No running stream %s\n", State::SceneStreamManager::getManagerStreamName());
+		return true;
+	}
+
+	if (argc == 2) {
+		Common::String text;
+		if (context->describeManager(argv[1], text)) {
+			debugPrintf("%s\n", text.c_str());
+		} else {
+			debugPrintf("No manager %s\n", argv[1]);
+		}
+
+		return true;
+	}
+
+	Common::Array<Common::String> names;
+	context->getManagerNames(names);
+	for (const Common::String &name : names) {
+		debugPrintf("%s\n", name.c_str());
+	}
+
+	return true;
+}
+
+// Writes a script as it is, compiled, to a file
+bool NancyConsole::Cmd_scriptExport(int argc, const char **argv) {
+	if (argc != 2) {
+		debugPrintf("Exports a script of Nancy19 and later\n");
+		debugPrintf("Usage: %s <script name or scene number>\n", argv[0]);
+		debugPrintf("The scripts are compiled Lua 5.1, which a decompiler like unluac turns into Lua code.\n");
+		return true;
+	}
+
+	// Scenes are named after their number
+	Common::String name = argv[1];
+	if (Common::isDigit(name.firstChar())) {
+		name = "s" + name;
+	}
+
+	Common::SeekableReadStream *script = g_nancy->_resource->loadScript(Common::Path(name));
+	if (!script) {
+		debugPrintf("Failed to find script '%s'\n", name.c_str());
+		return true;
+	}
+
+	Common::String filename = Common::String::format("%s_%s.luac", g_nancy->getGameId(), name.c_str());
+	Common::DumpFile dumpfile;
+	if (!dumpfile.open(Common::Path(filename))) {
+		debugPrintf("Failed to write '%s'\n", filename.c_str());
+		delete script;
+		return true;
+	}
+
+	dumpfile.writeStream(script);
+	dumpfile.close();
+	delete script;
+	debugPrintf("Wrote %s\n", filename.c_str());
+	return true;
+}
+#endif
 
 bool NancyConsole::Cmd_listActionRecords(int argc, const char **argv) {
 	using namespace Action;
@@ -1026,6 +1460,44 @@ bool NancyConsole::Cmd_findInclude(int argc, const char **argv) {
 	return true;
 }
 
+// Nancy3 and later number the event flags from 1000. A number below that is the
+// index of the flag, like it used to be, and any other number is its label, as
+// the flags are listed. Returns -1 for a flag that doesn't exist.
+static int parseEventFlagNumber(const char *arg) {
+	const int baseLabel = g_nancy->getGameType() >= kGameTypeNancy3 ? 1000 : 0;
+	int label = atoi(arg);
+	if (label < baseLabel) {
+		label += baseLabel;
+	}
+
+	if (label - baseLabel >= (int)g_nancy->getStaticData().numEventFlags) {
+		return -1;
+	}
+
+	return label;
+}
+
+// A flag given by its number or its name, or -1 for none
+static int findEventFlag(const char *arg) {
+	if (Common::isDigit(arg[0])) {
+		return parseEventFlagNumber(arg);
+	}
+
+	// From Nancy12 on, the flags of the game are the ones of the EVNT chunk,
+	// numbered from 2000
+	auto *eventFlags = GetEngineData(EVNT);
+	const int baseLabel = g_nancy->getGameType() >= kGameTypeNancy3 ? 1000 : 0;
+	const uint firstLabel = eventFlags ? (uint)EVNT::kFirstEventFlag : (uint)baseLabel;
+	const uint numFlags = eventFlags ? eventFlags->eventFlagNames.size() : g_nancy->getStaticData().numEventFlags;
+	for (uint i = 0; i < numFlags; ++i) {
+		if (g_nancy->getEventFlagName(firstLabel + i).equalsIgnoreCase(arg)) {
+			return firstLabel + i;
+		}
+	}
+
+	return -1;
+}
+
 bool NancyConsole::Cmd_getEventFlags(int argc, const char **argv) {
 	if (g_nancy->getState() != NancyState::kScene) {
 		debugPrintf("Not in the kScene state\n");
@@ -1051,8 +1523,8 @@ bool NancyConsole::Cmd_getEventFlags(int argc, const char **argv) {
 		}
 	} else {
 		for (int i = 1; i < argc; ++i) {
-			int label = baseLabel + atoi(argv[i]);
-			if (label - baseLabel < 0 || label - baseLabel >= (int)numEventFlags) {
+			int label = findEventFlag(argv[i]);
+			if (label < 0) {
 				debugPrintf("\nInvalid flag %s", argv[i]);
 				continue;
 			}
@@ -1072,16 +1544,13 @@ bool NancyConsole::Cmd_getEventFlags(int argc, const char **argv) {
 bool NancyConsole::Cmd_setEventFlags(int argc, const char **argv) {
 	if (argc < 2 || argc % 2 == 0) {
 		debugPrintf("Sets one or more event flags to the provided value.\n");
-		debugPrintf("Usage: %s <flagID> <true/false>...\n", argv[0]);
+		debugPrintf("Usage: %s <flagID or name> <true/false>...\n", argv[0]);
 		return true;
 	}
 
-	// Event flags are addressed by label (numbered from 1000 in Nancy3 and later)
-	int baseLabel = g_nancy->getGameType() >= kGameTypeNancy3 ? 1000 : 0;
-
 	for (int i = 1; i < argc; i += 2) {
-		int label = baseLabel + atoi(argv[i]);
-		if (label - baseLabel < 0 || label - baseLabel >= (int)g_nancy->getStaticData().numEventFlags) {
+		const int label = findEventFlag(argv[i]);
+		if (label < 0) {
 			debugPrintf("Invalid flag %s\n", argv[i]);
 			continue;
 		}
@@ -1105,15 +1574,53 @@ bool NancyConsole::Cmd_setEventFlags(int argc, const char **argv) {
 	return cmdExit(0, nullptr);
 }
 
-void NancyConsole::printInventoryItem(uint itemID) {
-	auto *inventoryData = GetEngineData(INV);
-	assert(inventoryData);
+// An item by its number, or by its name; -1 for none
+static int findInventoryItem(const char *arg) {
+	const uint numItems = g_nancy->getStaticData().numItems;
 
-	byte keep = inventoryData->itemDescriptions[itemID].keepItem;
-	debugPrintf("\nItem %u, %s, %s",
-		itemID,
-		inventoryData->itemDescriptions[itemID].name.c_str(),
-		keep == 0 ? "UseThenLose" : keep == 1 ? "KeepAlways" : keep == 2 ? "ReturnToInventory" : "NewSceneView");
+	const Common::String text = arg;
+	bool isNumber = !text.empty();
+	for (uint i = 0; i < text.size(); ++i) {
+		isNumber &= Common::isDigit(text[i]);
+	}
+
+	if (isNumber) {
+		const int itemID = atoi(arg);
+		return itemID < (int)numItems ? itemID : -1;
+	}
+
+	for (uint i = 0; i < numItems; ++i) {
+		if (inventoryItemName(i).equalsIgnoreCase(text)) {
+			return i;
+		}
+	}
+
+	return -1;
+}
+
+void NancyConsole::printInventoryItem(uint itemID) {
+	debugPrintf("\nItem %u, %s", itemID, inventoryItemName(itemID).c_str());
+
+	// Nancy26 names the scene that shows an item
+	const INVD *itemTable = GetEngineData(INVD);
+	if (itemTable && g_nancy->getGameType() >= kGameTypeNancy26) {
+		for (const INVD::Item &item : itemTable->items) {
+			if (item.id == (int16)itemID && !item.sceneName.empty()) {
+				debugPrintf(", shown by %s", item.sceneName.toString().c_str());
+			}
+		}
+	}
+
+	if (NancySceneState.getHeldItem() == (int16)itemID) {
+		debugPrintf(", in hand");
+	}
+
+	// Only the games with inventory data say what happens to a used item
+	auto *inventoryData = GetEngineData(INV);
+	if (inventoryData) {
+		byte keep = inventoryData->itemDescriptions[itemID].keepItem;
+		debugPrintf(", %s", keep == 0 ? "UseThenLose" : keep == 1 ? "KeepAlways" : keep == 2 ? "ReturnToInventory" : "NewSceneView");
+	}
 
 	uint numCharacters = numPlayerCharacters();
 	if (numCharacters == 1) {
@@ -1144,14 +1651,19 @@ bool NancyConsole::Cmd_getInventory(int argc, const char **argv) {
 		debugPrintf("Playing as %s\n", playerCharacterName(g_nancy->getPlayerCharacter()).c_str());
 	}
 
+	const int16 heldItem = NancySceneState.getHeldItem();
+	if (heldItem >= 0) {
+		debugPrintf("In hand: item %d, %s\n", heldItem, inventoryItemName(heldItem).c_str());
+	}
+
 	if (argc == 1) {
 		for (uint i = 0; i < numItems; ++i) {
 			printInventoryItem(i);
 		}
 	} else {
 		for (int i = 1; i < argc; ++i) {
-			int itemID = atoi(argv[i]);
-			if (itemID < 0 || itemID >= (int)numItems) {
+			int itemID = findInventoryItem(argv[i]);
+			if (itemID < 0) {
 				debugPrintf("\nInvalid item %s", argv[i]);
 				continue;
 			}
@@ -1166,9 +1678,6 @@ bool NancyConsole::Cmd_getInventory(int argc, const char **argv) {
 }
 
 bool NancyConsole::Cmd_setInventory(int argc, const char **argv) {
-	auto *inventoryData = GetEngineData(INV);
-	assert(inventoryData);
-
 	if (g_nancy->getState() != NancyState::kScene) {
 		debugPrintf("Not in the kScene state\n");
 		return true;
@@ -1197,7 +1706,7 @@ bool NancyConsole::Cmd_setInventory(int argc, const char **argv) {
 
 	if (argc < firstItemArg + 2 || (argc - firstItemArg) % 2 != 0) {
 		debugPrintf("Sets one or more inventory items to the provided value.\n");
-		debugPrintf("Usage: %s [-c <characterIndex>] <itemID> <true/false>...\n", argv[0]);
+		debugPrintf("Usage: %s [-c <characterIndex>] <itemID or name> <true/false>...\n", argv[0]);
 		debugPrintf("-c picks the player character to give the items to (Nancy15+); the character being played is the default.\n");
 		return true;
 	}
@@ -1207,8 +1716,8 @@ bool NancyConsole::Cmd_setInventory(int argc, const char **argv) {
 		Common::String("inventory");
 
 	for (int i = firstItemArg; i < argc; i += 2) {
-		int itemID = atoi(argv[i]);
-		if (itemID < 0 || itemID >= (int)g_nancy->getStaticData().numItems) {
+		int itemID = findInventoryItem(argv[i]);
+		if (itemID < 0) {
 			debugPrintf("Invalid item %s\n", argv[i]);
 			continue;
 		}
@@ -1217,13 +1726,13 @@ bool NancyConsole::Cmd_setInventory(int argc, const char **argv) {
 			NancySceneState.addItemToCharacterInventory(characterIndex, itemID);
 			debugPrintf("Added item %i, %s, to %s\n",
 				itemID,
-				inventoryData->itemDescriptions[itemID].name.c_str(),
+				inventoryItemName(itemID).c_str(),
 				targetDescription.c_str());
 		} else if (Common::String(argv[i + 1]).compareTo("false") == 0) {
 			NancySceneState.removeItemFromCharacterInventory(characterIndex, itemID);
 			debugPrintf("Removed item %i, %s, from %s\n",
 				itemID,
-				inventoryData->itemDescriptions[itemID].name.c_str(),
+				inventoryItemName(itemID).c_str(),
 				targetDescription.c_str());
 		} else {
 			debugPrintf("Invalid value %s\n", argv[i + 1]);
@@ -1234,9 +1743,131 @@ bool NancyConsole::Cmd_setInventory(int argc, const char **argv) {
 	return cmdExit(0, nullptr);
 }
 
+// Saved games keep which UI controls are shown, so this can repair a saved game
+// made while a control was stuck
+bool NancyConsole::Cmd_uiControl(int argc, const char **argv) {
+	if (argc != 3) {
+		debugPrintf("Shows, hides, enables or disables a control of the UI (Nancy16 and later).\n");
+		debugPrintf("Save the game afterwards to keep the change.\n");
+		debugPrintf("Usage: %s <name> show|hide|enable|disable\n", argv[0]);
+		debugPrintf("For example, %s ShowPaperDoll show brings back the outfit button of Nancy18.\n", argv[0]);
+		return true;
+	}
+
+	if (g_nancy->getState() != NancyState::kScene || !NancySceneState.getNDUI()) {
+		debugPrintf("The UI is only available in a scene of Nancy16 and later\n");
+		return true;
+	}
+
+	const Common::String command = argv[2];
+	UI::NDUI::Action action;
+	action.target = argv[1];
+	if (command.equalsIgnoreCase("show")) {
+		action.type = UI::NDUI::kActionShow;
+	} else if (command.equalsIgnoreCase("hide")) {
+		action.type = UI::NDUI::kActionHide;
+	} else if (command.equalsIgnoreCase("enable")) {
+		action.type = UI::NDUI::kActionEnable;
+	} else if (command.equalsIgnoreCase("disable")) {
+		action.type = UI::NDUI::kActionDisable;
+	} else {
+		debugPrintf("Invalid action %s\n", argv[2]);
+		return true;
+	}
+
+	if (!NancySceneState.getNDUI()->takeAction(action)) {
+		debugPrintf("The UI has no control named %s\n", argv[1]);
+		return true;
+	}
+
+	return cmdExit(0, nullptr);
+}
+
+bool NancyConsole::Cmd_holdItem(int argc, const char **argv) {
+	if (g_nancy->getState() != NancyState::kScene) {
+		debugPrintf("Not in the kScene state\n");
+		return true;
+	}
+
+	if (argc != 2) {
+		debugPrintf("Puts an inventory item in the player's hand, or puts the one there away.\n");
+		debugPrintf("Usage: %s <itemID or name>|none\n", argv[0]);
+		return true;
+	}
+
+	// Nancy26 keeps the item in the hand in the inventory as well, and puts
+	// it away by letting go of it. The earlier games take it out.
+	const bool keepsHeldItem = g_nancy->getGameType() >= kGameTypeNancy26;
+
+	if (Common::String(argv[1]).equalsIgnoreCase("none")) {
+		if (keepsHeldItem) {
+			NancySceneState.setHeldItem(-1);
+		} else {
+			NancySceneState.setNoHeldItem();
+		}
+
+		debugPrintf("The hand is empty\n");
+		return cmdExit(0, nullptr);
+	}
+
+	const int itemID = findInventoryItem(argv[1]);
+	if (itemID < 0) {
+		debugPrintf("Invalid item %s\n", argv[1]);
+		return true;
+	}
+
+	if (keepsHeldItem) {
+		if (NancySceneState.hasItem(itemID) == g_nancy->_false) {
+			NancySceneState.addItemToInventory(itemID);
+		}
+
+		NancySceneState.setHeldItem(itemID);
+	} else if (NancySceneState.getHeldItem() != itemID) {
+		NancySceneState.setNoHeldItem();
+		if (NancySceneState.hasItem(itemID) == g_nancy->_true) {
+			NancySceneState.removeItemFromInventory(itemID, true);
+		} else {
+			NancySceneState.setHeldItem(itemID);
+		}
+	}
+
+	debugPrintf("Holding item %d, %s\n", itemID, inventoryItemName(itemID).c_str());
+	return cmdExit(0, nullptr);
+}
+
+// The script variable the coin purse of a Lua game shows, as the purse control of
+// its UI scripts asks for it, or null for the Lua games without a purse
+static const char *getPurseVariable() {
+	switch (g_nancy->getGameType()) {
+	case kGameTypeNancy19:
+		return "tokens";
+	case kGameTypeNancy22:
+		return "Penny_Count";
+	case kGameTypeNancy1New:
+		return "Total_Quarters_VT";
+	case kGameTypeNancy24:
+	case kGameTypeNancy25:
+		return "PENNY_Count_VT";
+	default:
+		return nullptr;
+	}
+}
+
 bool NancyConsole::Cmd_getMoney(int argc, const char **argv) {
 	if (g_nancy->getState() != NancyState::kScene) {
 		debugPrintf("Not in the kScene state\n");
+		return true;
+	}
+
+	if (g_nancy->getGameType() >= kGameTypeNancy19) {
+		const char *purseVariable = getPurseVariable();
+		const ScriptValueData *values = getScriptValues();
+		if (!purseVariable || !values) {
+			debugPrintf("This game doesn't have a coin purse\n");
+			return true;
+		}
+
+		debugPrintf("Money: %d (variable %s)\n", values->values.getValOrDefault(purseVariable, 0), purseVariable);
 		return true;
 	}
 
@@ -1279,6 +1910,31 @@ bool NancyConsole::Cmd_setMoney(int argc, const char **argv) {
 	if (g_nancy->getState() != NancyState::kScene) {
 		debugPrintf("Not in the kScene state\n");
 		return true;
+	}
+
+	if (g_nancy->getGameType() >= kGameTypeNancy19) {
+		const char *purseVariable = getPurseVariable();
+		ScriptValueData *values = getScriptValues();
+		if (!purseVariable || !values) {
+			debugPrintf("This game doesn't have a coin purse\n");
+			return true;
+		}
+
+		if (argc != 2) {
+			debugPrintf("Sets the money in the coin purse, the script variable %s.\n", purseVariable);
+			debugPrintf("Usage: %s <value>\n", argv[0]);
+			return true;
+		}
+
+		const int32 value = atoi(argv[1]);
+		if (value < 0) {
+			debugPrintf("Invalid value %s\n", argv[1]);
+			return true;
+		}
+
+		values->values.setVal(purseVariable, value);
+		debugPrintf("Set money to %d\n", value);
+		return cmdExit(0, nullptr);
 	}
 
 	if (!hasMoneyResource()) {
@@ -1362,7 +2018,7 @@ bool NancyConsole::Cmd_getPlayerTime(int argc, const char **argv) {
 		time.getDays(),
 		time.getHours(),
 		time.getMinutes(),
-		(uint32)time);
+		time.getTotalMilliseconds());
 
 	auto *bootSummary = GetEngineData(BSUM);
 	if (bootSummary && bootSummary->endOfDayFlag != kEvNoEvent) {
@@ -1405,7 +2061,7 @@ bool NancyConsole::Cmd_setPlayerTime(int argc, const char **argv) {
 		time.getDays(),
 		time.getHours(),
 		time.getMinutes(),
-		(uint32)time);
+		time.getTotalMilliseconds());
 
 	return cmdExit(0, nullptr);
 }
@@ -1469,6 +2125,33 @@ bool NancyConsole::Cmd_soundInfo(int argc, const char **argv) {
 
 	for (byte channelID : channelIDs) {
 		debugPrintf("%s", g_nancy->_sound->getChannelInfo(channelID).c_str());
+	}
+
+	return true;
+}
+
+bool NancyConsole::Cmd_stopSound(int argc, const char **argv) {
+	if (argc < 2) {
+		debugPrintf("Stops the sounds playing on the given channels; sound_info lists them\n");
+		debugPrintf("Usage: %s <channel>...\n", argv[0]);
+		return true;
+	}
+
+	const uint numChannels = g_nancy->getStaticData().soundChannelInfo.numChannels;
+	for (int i = 1; i < argc; ++i) {
+		const uint channelID = atoi(argv[i]);
+		if (channelID >= numChannels) {
+			debugPrintf("Invalid channel %s, there are %u channels\n", argv[i], numChannels);
+			continue;
+		}
+
+		if (!g_nancy->_sound->isSoundPlaying(channelID)) {
+			debugPrintf("Nothing is playing on channel %u\n", channelID);
+			continue;
+		}
+
+		g_nancy->_sound->stopSound(channelID);
+		debugPrintf("Stopped channel %u\n", channelID);
 	}
 
 	return true;

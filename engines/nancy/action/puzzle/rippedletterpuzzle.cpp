@@ -21,7 +21,7 @@
 
 #include "engines/nancy/util.h"
 #include "engines/nancy/nancy.h"
-#include "engines/nancy/resource.h"
+#include "engines/nancy/resource/resource.h"
 #include "engines/nancy/graphics.h"
 #include "engines/nancy/sound.h"
 #include "engines/nancy/input.h"
@@ -460,8 +460,11 @@ void RippedLetterPuzzle::copyPieceToPickedUp(const uint pos) {
 }
 
 Common::Rect RippedLetterPuzzle::getPieceHotspot(const Common::Rect &hotspot, const Common::Rect &screenRect) const {
-	// An empty hotspot means the whole piece is interactive
-	Common::Rect ret = hotspot.height() ? hotspot : Common::Rect(screenRect.width(), screenRect.height());
+	// In Nancy14 and up, an empty hotspot means the whole piece is interactive.
+	// Earlier games use empty hotspots to disable an action (e.g. the rotation
+	// in nancy6 scene 2154, where pieces can only be swapped)
+	const bool wholePiece = g_nancy->getGameType() >= kGameTypeNancy14 && !hotspot.height();
+	Common::Rect ret = wholePiece ? Common::Rect(screenRect.width(), screenRect.height()) : hotspot;
 	ret.translate(screenRect.left, screenRect.top);
 	return ret;
 }

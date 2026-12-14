@@ -23,7 +23,7 @@
 
 #include "engines/nancy/nancy.h"
 #include "engines/nancy/graphics.h"
-#include "engines/nancy/resource.h"
+#include "engines/nancy/resource/resource.h"
 #include "engines/nancy/input.h"
 #include "engines/nancy/sound.h"
 #include "engines/nancy/util.h"
@@ -93,7 +93,7 @@ void OrderingPuzzle::readData(Common::SeekableReadStream &stream) {
 	uint16 maxNumElements = 15;
 	if (ser.getVersion() == kGameTypeVampire) {
 		// Hardcoded in The Vampire Diaries
-		numElements = maxNumElements = 5;
+		maxNumElements = 5;
 	} else {
 		ser.syncAsUint16LE(numElements);
 	}
@@ -352,7 +352,6 @@ void OrderingPuzzle::readData(Common::SeekableReadStream &stream) {
 			if (columns == 0) {
 				columns = 1;
 			}
-			numElements = MIN<uint16>(numElements, maxNumElements);
 
 			_down1Rects.resize(numElements);
 			_destRects.resize(numElements);

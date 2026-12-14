@@ -39,33 +39,31 @@ void ColonyEngine::getWallFace3D(int cellX, int cellY, int direction, float corn
 	float y1 = (cellY + 1) * 256.0f;
 	const float zBot = -160.0f;
 	const float zTop = 160.0f;
-	// Pull slightly into the cell to prevent z-fighting
-	const float eps = 1.0f;
 
 	switch (direction) {
 	case kDirNorth: // Wall at y1 (+Y); viewed from inside (looking North)
-		corners[0][0] = x0;  corners[0][1] = y1 - eps;  corners[0][2] = zBot; // BL
-		corners[1][0] = x1;  corners[1][1] = y1 - eps;  corners[1][2] = zBot; // BR
-		corners[2][0] = x1;  corners[2][1] = y1 - eps;  corners[2][2] = zTop; // TR
-		corners[3][0] = x0;  corners[3][1] = y1 - eps;  corners[3][2] = zTop; // TL
+		corners[0][0] = x0;  corners[0][1] = y1;  corners[0][2] = zBot; // BL
+		corners[1][0] = x1;  corners[1][1] = y1;  corners[1][2] = zBot; // BR
+		corners[2][0] = x1;  corners[2][1] = y1;  corners[2][2] = zTop; // TR
+		corners[3][0] = x0;  corners[3][1] = y1;  corners[3][2] = zTop; // TL
 		break;
 	case kDirSouth: // Wall at y0 (-Y); viewed from inside (looking South)
-		corners[0][0] = x1;  corners[0][1] = y0 + eps;  corners[0][2] = zBot; // BL
-		corners[1][0] = x0;  corners[1][1] = y0 + eps;  corners[1][2] = zBot; // BR
-		corners[2][0] = x0;  corners[2][1] = y0 + eps;  corners[2][2] = zTop; // TR
-		corners[3][0] = x1;  corners[3][1] = y0 + eps;  corners[3][2] = zTop; // TL
+		corners[0][0] = x1;  corners[0][1] = y0;  corners[0][2] = zBot; // BL
+		corners[1][0] = x0;  corners[1][1] = y0;  corners[1][2] = zBot; // BR
+		corners[2][0] = x0;  corners[2][1] = y0;  corners[2][2] = zTop; // TR
+		corners[3][0] = x1;  corners[3][1] = y0;  corners[3][2] = zTop; // TL
 		break;
 	case kDirEast: // Wall at x1 (+X); viewed from inside (looking East)
-		corners[0][0] = x1 - eps;  corners[0][1] = y1;  corners[0][2] = zBot; // BL
-		corners[1][0] = x1 - eps;  corners[1][1] = y0;  corners[1][2] = zBot; // BR
-		corners[2][0] = x1 - eps;  corners[2][1] = y0;  corners[2][2] = zTop; // TR
-		corners[3][0] = x1 - eps;  corners[3][1] = y1;  corners[3][2] = zTop; // TL
+		corners[0][0] = x1;  corners[0][1] = y1;  corners[0][2] = zBot; // BL
+		corners[1][0] = x1;  corners[1][1] = y0;  corners[1][2] = zBot; // BR
+		corners[2][0] = x1;  corners[2][1] = y0;  corners[2][2] = zTop; // TR
+		corners[3][0] = x1;  corners[3][1] = y1;  corners[3][2] = zTop; // TL
 		break;
 	case kDirWest: // Wall at x0 (-X); viewed from inside (looking West)
-		corners[0][0] = x0 + eps;  corners[0][1] = y0;  corners[0][2] = zBot; // BL
-		corners[1][0] = x0 + eps;  corners[1][1] = y1;  corners[1][2] = zBot; // BR
-		corners[2][0] = x0 + eps;  corners[2][1] = y1;  corners[2][2] = zTop; // TR
-		corners[3][0] = x0 + eps;  corners[3][1] = y0;  corners[3][2] = zTop; // TL
+		corners[0][0] = x0;  corners[0][1] = y0;  corners[0][2] = zBot; // BL
+		corners[1][0] = x0;  corners[1][1] = y1;  corners[1][2] = zBot; // BR
+		corners[2][0] = x0;  corners[2][1] = y1;  corners[2][2] = zTop; // TR
+		corners[3][0] = x0;  corners[3][1] = y0;  corners[3][2] = zTop; // TL
 		break;
 	default:
 		return;
@@ -109,8 +107,8 @@ void ColonyEngine::getWallRecess3D(const float corners[4][3], float farC[4][3]) 
 	ny /= len;
 	nz /= len;
 
-	const float awayX = corners[0][0] - (float)_me.xloc;
-	const float awayY = corners[0][1] - (float)_me.yloc;
+	const float awayX = corners[0][0] - (float)_renderCamera.x;
+	const float awayY = corners[0][1] - (float)_renderCamera.y;
 	const float awayZ = corners[0][2];
 	if (nx * awayX + ny * awayY + nz * awayZ < 0.0f) {
 		nx = -nx;
@@ -171,7 +169,7 @@ void ColonyEngine::clipToWallFace(const float corners[4][3]) {
 	for (int i = 0; i < 4; i++) {
 		int sx = 0;
 		int sy = 0;
-		projectCorridorPointClamped(_screenR, _me.look, _me.lookY, _sint, _cost, _me.xloc, _me.yloc,
+		projectCorridorPointClamped(_screenR, _me.look, _me.lookY, _sint, _cost, _renderCamera.x, _renderCamera.y,
 			corners[i][0], corners[i][1], corners[i][2], sx, sy);
 		if (i == 0) {
 			minX = sx;
@@ -603,13 +601,13 @@ bool ColonyEngine::isWallFeatureFacingCamera(int cellX, int cellY, int direction
 	// Keep features visible while standing on the boundary.
 	switch (direction) {
 	case kDirNorth:
-		return _me.yloc <= (cellY + 1) * 256;
+		return _renderCamera.y <= (cellY + 1) * 256;
 	case kDirSouth:
-		return _me.yloc >= cellY * 256;
+		return _renderCamera.y >= cellY * 256;
 	case kDirWest:
-		return _me.xloc >= cellX * 256;
+		return _renderCamera.x >= cellX * 256;
 	case kDirEast:
-		return _me.xloc <= (cellX + 1) * 256;
+		return _renderCamera.x <= (cellX + 1) * 256;
 	default:
 		return true;
 	}

@@ -21,18 +21,23 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/objectnames.h"
-#include "ngi/constants.h"
+#include "ngi/fullpipe/mobile/arcadeinterface.h"
+#include "ngi/fullpipe/objectnames.h"
+#include "ngi/fullpipe/constants.h"
 #include "ngi/utils.h"
 #include "ngi/gfx.h"
 #include "ngi/messages.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/statics.h"
 #include "ngi/scene.h"
 #include "ngi/interaction.h"
 #include "ngi/gameloader.h"
 #include "ngi/behavior.h"
+#include "ngi/fullpipe/mobile/taskmanager.h"
+#include "ngi/fullpipe/mobile/sc04controller.h"
+#include "ngi/sound.h"
+#include "ngi/xmlnode.h"
 
 #include "audio/mixer.h"
 
@@ -44,7 +49,21 @@ static const int scene04_speakerPhases[] = {
 	0, 2, -1, -1, -1, -1
 };
 
-void sceneHandler04_putKozyawkaBack(StaticANIObject *ani);
+void sceneHandler04_putKozyawkaBack(AniObject *ani);
+
+// CSc04Controller::ReadSettingsXml (167ECC) for the variables of this scene logic
+void scene04_readSettingsXml() {
+	Common::ScopedPtr<XmlNode> document(loadXmlDocument(Common::Path("data/sc_4_settings.xml")));
+	if (!document) {
+		warning("Could not read sc_4_settings.xml");
+		return;
+	}
+	const XmlNode &settings = document->child("SETTINGS");
+	const XmlNode &kozawka = settings.child("KOZAWKA");
+	g_vars->scene04_kozawDelayK = kozawka.attrFloat("frameDelayK", 1.0f);
+	g_vars->scene04_kozawStartDelay = kozawka.attrFloat("startDelay", 0.0f);
+	g_vars->scene04_clockDelayK = settings.child("CLOCK").attrFloat("frameDelayK", 1.0f);
+}
 
 void scene04_speakerCallback(int *phase) {
 	if (g_vars->scene04_soundPlaying) {
@@ -54,8 +73,8 @@ void scene04_speakerCallback(int *phase) {
 			g_vars->scene04_speakerPhase++;
 
 			if (scene04_speakerPhases[g_vars->scene04_speakerPhase + 6 * g_vars->scene04_speakerVariant] < 0) {
-				g_vars->scene04_speakerPhase = 0;
-				g_vars->scene04_speakerVariant = g_nmi->_rnd.getRandomNumber(2);
+				g_vars->scene04_speakerPhase = -3;
+				g_vars->scene04_speakerVariant = g_ngi->_rnd.getRandomNumber(2);
 			}
 		} else {
 			++g_vars->scene04_speakerPhase;
@@ -73,31 +92,31 @@ void scene04_initScene(Scene *sc) {
 #if 0
 	Inventory2 *inv = getGameLoaderInventory();
 	inv->addItem(ANI_INV_COIN, 1);
-	inv->rebuildItemRects();
+	inv->recalcItemPos();
 #endif
 
 	g_vars->scene04_dudeOnLadder = false;
-	g_vars->scene04_bottle = sc->getPictureObjectById(PIC_SC4_BOTTLE, 0);
-	g_vars->scene04_hand = sc->getStaticANIObject1ById(ANI_HAND, -1);
-	g_vars->scene04_plank = sc->getStaticANIObject1ById(ANI_PLANK, -1);
-	g_vars->scene04_clock = sc->getStaticANIObject1ById(ANI_CLOCK, -1);
-	g_vars->scene04_spring = sc->getStaticANIObject1ById(ANI_SPRING, -1);
-	g_vars->scene04_mamasha = sc->getStaticANIObject1ById(ANI_MAMASHA_4, -1);
-	g_vars->scene04_boot = sc->getStaticANIObject1ById(ANI_SC4_BOOT, -1);
+	g_vars->scene04_bottle = sc->findPictureObjectById(PIC_SC4_BOTTLE, 0);
+	g_vars->scene04_hand = sc->findAniObjectByCopy(ANI_HAND);
+	g_vars->scene04_plank = sc->findAniObjectByCopy(ANI_PLANK);
+	g_vars->scene04_clock = sc->findAniObjectByCopy(ANI_CLOCK);
+	g_vars->scene04_spring = sc->findAniObjectByCopy(ANI_SPRING);
+	g_vars->scene04_mamasha = sc->findAniObjectByCopy(ANI_MAMASHA_4);
+	g_vars->scene04_boot = sc->findAniObjectByCopy(ANI_SC4_BOOT);
 	g_vars->scene04_ladder = nullptr;
 
-	StaticANIObject *koz = sc->getStaticANIObject1ById(ANI_KOZAWKA, -1);
+	AniObject *koz = sc->findAniObjectByCopy(ANI_KOZAWKA);
 
 	if (koz) {
-		Movement *kozmov = koz->getMovementById(MV_KZW_JUMP);
+		Movement *kozmov = koz->getMovement(MV_KZW_JUMP);
 		if (kozmov) {
-			uint kozsize = kozmov->_currMovement ? kozmov->_currMovement->_dynamicPhases.size() : kozmov->_dynamicPhases.size();
+			uint kozsize = kozmov->_currMovement ? kozmov->_currMovement->_phases.size() : kozmov->_phases.size();
 
 			for (uint i = 0; i < kozsize; i++) {
-				kozmov->setDynamicPhaseIndex(i);
+				kozmov->setCurFrame(i);
 
 				if (kozmov->_framePosOffsets.size()) {
-					g_vars->scene04_jumpingKozyawki[i] = kozmov->_framePosOffsets[kozmov->_currDynamicPhaseIndex];
+					g_vars->scene04_jumpingKozyawki[i] = kozmov->_framePosOffsets[kozmov->_curFrame];
 				} else {
 					kozmov->_somePoint.x = 0;
 					kozmov->_somePoint.y = 0;
@@ -106,15 +125,15 @@ void scene04_initScene(Scene *sc) {
 			}
 		}
 
-		kozmov = koz->getMovementById(MV_KZW_JUMPROTATE);
+		kozmov = koz->getMovement(MV_KZW_JUMPROTATE);
 		if (kozmov) {
-			uint kozsize = kozmov->_currMovement ? kozmov->_currMovement->_dynamicPhases.size() : kozmov->_dynamicPhases.size();
+			uint kozsize = kozmov->_currMovement ? kozmov->_currMovement->_phases.size() : kozmov->_phases.size();
 
 			for (uint i = 0; i < kozsize; i++) {
-				kozmov->setDynamicPhaseIndex(i);
+				kozmov->setCurFrame(i);
 
 				if (kozmov->_framePosOffsets.size()) {
-					g_vars->scene04_jumpRotateKozyawki[i] = kozmov->_framePosOffsets[kozmov->_currDynamicPhaseIndex];
+					g_vars->scene04_jumpRotateKozyawki[i] = kozmov->_framePosOffsets[kozmov->_curFrame];
 				} else {
 					kozmov->_somePoint.x = 0;
 					kozmov->_somePoint.y = 0;
@@ -124,58 +143,58 @@ void scene04_initScene(Scene *sc) {
 		}
 	}
 
-	Interaction *plank = getGameLoaderInteractionController()->getInteractionByObjectIds(ANI_PLANK, 0, 0);
+	Interact *plank = getGameLoaderInteractionController()->findInteraction(ANI_PLANK, 0, 0);
 	if (plank)
 		plank->_flags |= 8;
 
-	if (g_nmi->getObjectState(sO_Jar_4) == g_nmi->getObjectEnumState(sO_Jar_4, sO_UpsideDown)) {
+	if (g_ngi->getStateId(sO_Jar_4) == g_ngi->getStateValue(sO_Jar_4, sO_UpsideDown)) {
 		debugC(2, kDebugSceneLogic, "scene04: Jar is upside down");
 
 		g_vars->scene04_bottleObjList.clear();
 		g_vars->scene04_kozyawkiObjList.clear();
 
-		sc->getPictureObjectById(PIC_SC4_BOTTLE, 0)->_flags &= 0xfffb;
-		sc->getPictureObjectById(PIC_SC4_MASK, 0)->_flags &= 0xfffb;
-		sc->getStaticANIObject1ById(ANI_SPRING, 0)->_flags &= 0xfffb;
+		sc->findPictureObjectById(PIC_SC4_BOTTLE, 0)->_flags &= 0xfffb;
+		sc->findPictureObjectById(PIC_SC4_MASK, 0)->_flags &= 0xfffb;
+		sc->findAniObjectById(ANI_SPRING, 0)->_flags &= 0xfffb;
 
 		g_vars->scene04_clockCanGo = false;
 		g_vars->scene04_objectIsTaken = false;
 	} else {
 		debugC(2, kDebugSceneLogic, "scene04: Jar is NOT upside down");
 
-		StaticANIObject *spring = sc->getStaticANIObject1ById(ANI_SPRING, -1);
+		AniObject *spring = sc->findAniObjectByCopy(ANI_SPRING);
 
 		if (spring)
 			spring->_callback2 = scene04_springCallback;
 
 		g_vars->scene04_bottleObjList.clear();
-		g_vars->scene04_bottleObjList.push_back(sc->getPictureObjectById(PIC_SC4_BOTTLE, 0));
-		g_vars->scene04_bottleObjList.push_back(sc->getPictureObjectById(PIC_SC4_MASK, 0));
+		g_vars->scene04_bottleObjList.push_back(sc->findPictureObjectById(PIC_SC4_BOTTLE, 0));
+		g_vars->scene04_bottleObjList.push_back(sc->findPictureObjectById(PIC_SC4_MASK, 0));
 
 		g_vars->scene04_kozyawkiObjList.clear();
 
 		if (koz) {
 			debugC(2, kDebugSceneLogic, "scene04: We're in koz");
 
-			koz->loadMovementsPixelData();
+			koz->loadMovements();
 
-			koz->_statics = koz->getStaticsById(ST_KZW_EMPTY);
-			koz->setOXY(0, 0);
+			koz->setCurStatics(koz->getStatic(ST_KZW_EMPTY));
+			koz->setPos(0, 0);
 			koz->hide();
 
 			g_vars->scene04_kozyawkiObjList.push_back(koz);
 
 			for (int i = 0; i < 6; i++) {
-				StaticANIObject *koz1 = new StaticANIObject(koz);
+				AniObject *koz1 = new AniObject(koz);
 
-				sc->addStaticANIObject(koz1, 1);
-				koz1->_statics = koz->getStaticsById(ST_KZW_EMPTY);
-				koz1->setOXY(0, 0);
+				sc->addStaticAni(koz1, 1);
+				koz1->setCurStatics(koz->getStatic(ST_KZW_EMPTY));
+				koz1->setPos(0, 0);
 				koz1->hide();
 				g_vars->scene04_kozyawkiObjList.push_back(koz1);
 			}
 		}
-		sc->getPictureObjectById(PIC_SC4_BOTTLE2, 0)->_flags &= 0xfffb;
+		sc->findPictureObjectById(PIC_SC4_BOTTLE2, 0)->_flags &= 0xfffb;
 
 		g_vars->scene04_clockCanGo = true;
 		g_vars->scene04_objectIsTaken = true;
@@ -192,7 +211,7 @@ void scene04_initScene(Scene *sc) {
 
 	g_vars->scene04_kozyawkiAni.clear();
 
-	g_nmi->setObjectState(sO_LowerPipe, g_nmi->getObjectEnumState(sO_LowerPipe, sO_IsClosed));
+	g_ngi->setState(sO_LowerPipe, g_ngi->getStateValue(sO_LowerPipe, sO_IsClosed));
 
 	g_vars->scene04_var07 = false;
 	g_vars->scene04_ladderClickable = false;
@@ -205,32 +224,33 @@ void scene04_initScene(Scene *sc) {
 	g_vars->scene04_bigBallCounter = 0;
 	g_vars->scene04_bigBallFromLeft = true;
 
-	if (g_nmi->getObjectState(sO_BigMumsy) != g_nmi->getObjectEnumState(sO_BigMumsy, sO_IsGone))
+	if (g_ngi->getStateId(sO_BigMumsy) != g_ngi->getStateValue(sO_BigMumsy, sO_IsGone))
 		g_vars->scene04_mamasha->hide();
 
-	g_vars->scene04_speaker = sc->getStaticANIObject1ById(ANI_SPEAKER_4, -1);
+	g_vars->scene04_speaker = sc->findAniObjectByCopy(ANI_SPEAKER_4);
 	g_vars->scene04_speaker->_callback2 = scene04_speakerCallback;
-	g_vars->scene04_speaker->startAnim(MV_SPK4_PLAY, 0, -1);
+	g_vars->scene04_speaker->startMovement(MV_SPK4_PLAY, 0, -1);
 
 	g_vars->scene04_speakerVariant = 0;
 	g_vars->scene04_speakerPhase = 0;
 
 	g_vars->scene04_musicStage = 0;
 
-	g_nmi->initArcadeKeys("SC_4");
+	g_ngi->initArcadeKeys("SC_4");
+
 }
 
 bool sceneHandler04_friesAreWalking() {
-	if (g_vars->scene04_dudeOnLadder && g_nmi->_aniMan->isIdle() && !(g_nmi->_aniMan->_flags & 0x100)) {
-		int col = g_vars->scene04_ladder->collisionDetection(g_nmi->_aniMan);
+	if (g_vars->scene04_dudeOnLadder && g_ngi->_aniMan->isIdle() && !(g_ngi->_aniMan->_flags & 0x100)) {
+		int col = g_vars->scene04_ladder->getCurrentStep(g_ngi->_aniMan);
 		if (col >= 3 && col <= 6 ) {
 			Movement *koz;
 
 			if (!g_vars->scene04_walkingKozyawka
-				 || (koz = g_vars->scene04_walkingKozyawka->_movement) == nullptr
+				 || (koz = g_vars->scene04_walkingKozyawka->currMovement()) == nullptr
 				 || koz->_id != MV_KZW_WALKPLANK
-				 || koz->_currDynamicPhaseIndex < 10
-				 || koz->_currDynamicPhaseIndex > 41)
+				 || koz->_curFrame < 10
+				 || koz->_curFrame > 41)
 				return true;
 		}
 	}
@@ -239,42 +259,42 @@ bool sceneHandler04_friesAreWalking() {
 }
 
 int scene04_updateCursor() {
-	g_nmi->updateCursorCommon();
+	g_ngi->updateCursorCommon();
 
-	if (g_nmi->_objectIdAtCursor == PIC_SC4_LRTRUBA) {
+	if (g_ngi->_objectIdAtCursor == PIC_SC4_LRTRUBA) {
 		if (!g_vars->scene04_objectIsTaken) {
-			g_nmi->_cursorId = PIC_CSR_DEFAULT;
+			g_ngi->_cursorId = PIC_CSR_DEFAULT;
 
-			return g_nmi->_cursorId;
+			return g_ngi->_cursorId;
 		}
-	} else if (g_nmi->_objectIdAtCursor == ANI_PLANK || g_nmi->_objectIdAtCursor == PIC_SC4_PLANK) {
-		if (g_nmi->_objectIdAtCursor == ANI_PLANK && g_nmi->_cursorId != PIC_CSR_ITN)
-			return g_nmi->_cursorId;
+	} else if (g_ngi->_objectIdAtCursor == ANI_PLANK || g_ngi->_objectIdAtCursor == PIC_SC4_PLANK) {
+		if (g_ngi->_objectIdAtCursor == ANI_PLANK && g_ngi->_cursorId != PIC_CSR_ITN)
+			return g_ngi->_cursorId;
 
-		if (g_nmi->_objectIdAtCursor == ANI_PLANK || (g_nmi->_objectIdAtCursor == PIC_SC4_PLANK && g_nmi->_cursorId == PIC_CSR_DEFAULT)) {
+		if (g_ngi->_objectIdAtCursor == ANI_PLANK || (g_ngi->_objectIdAtCursor == PIC_SC4_PLANK && g_ngi->_cursorId == PIC_CSR_DEFAULT)) {
 			if (sceneHandler04_friesAreWalking()) {
-				g_nmi->_cursorId = PIC_CSR_ARCADE1;
-				return g_nmi->_cursorId;
+				g_ngi->_cursorId = PIC_CSR_ARCADE1;
+				return g_ngi->_cursorId;
 			}
 			if (g_vars->scene04_soundPlaying) {
-				g_nmi->_cursorId = PIC_CSR_DEFAULT;
-				return g_nmi->_cursorId;
+				g_ngi->_cursorId = PIC_CSR_DEFAULT;
+				return g_ngi->_cursorId;
 			}
 		}
 	}
 
-	if (g_nmi->_cursorId == PIC_CSR_ITN && g_nmi->_objectIdAtCursor == PIC_SC4_DOWNTRUBA)
-		g_nmi->_cursorId = PIC_CSR_GOD;
+	if (g_ngi->_cursorId == PIC_CSR_ITN && g_ngi->_objectIdAtCursor == PIC_SC4_DOWNTRUBA)
+		g_ngi->_cursorId = PIC_CSR_GOD;
 
-	return g_nmi->_cursorId;
+	return g_ngi->_cursorId;
 }
 
 void sceneHandler04_checkBigBallClick() {
-	StaticANIObject *ball = g_nmi->_currentScene->getStaticANIObject1ById(ANI_BIGBALL, -1);
+	AniObject *ball = g_ngi->_currentScene->findAniObjectByCopy(ANI_BIGBALL);
 
 	if (ball)
 		for (uint i = 0; i < ball->_movements.size(); i++)
-			ball->_movements[i]->_counterMax = 73;
+			ball->_movements[i]->_loopDelay = 73;
 
 	g_vars->scene04_bigBallIn = true;
 }
@@ -285,98 +305,100 @@ void sceneHandler04_clickBottle() {
 }
 
 void sceneHandler04_clickButton() {
-	StaticANIObject *but = g_nmi->_currentScene->getStaticANIObject1ById(ANI_BUTTON, -1);
+	AniObject *but = g_ngi->_currentScene->findAniObjectByCopy(ANI_BUTTON);
 
 	if (but) {
-		if (!g_vars->scene04_clock->_movement ||
-			(g_vars->scene04_clock->_movement->_id == MV_CLK_GO && g_vars->scene04_clock->_movement->_currDynamicPhaseIndex > 3 &&
-			 g_vars->scene04_clock->_movement->_currDynamicPhaseIndex < 105)) {
-			if (!g_vars->scene04_hand->_movement && !g_vars->scene04_bottleIsTaken) {
-				but->startAnim(MV_BTN_CLICK, 0, -1);
-				g_vars->scene04_hand->startAnim(MV_HND_POINT, 0, -1);
+		if (!g_vars->scene04_clock->currMovement() ||
+			(g_vars->scene04_clock->currMovement()->_id == MV_CLK_GO && g_vars->scene04_clock->currMovement()->_curFrame > 3 &&
+			 g_vars->scene04_clock->currMovement()->_curFrame < 105)) {
+			if (!g_vars->scene04_hand->currMovement() && !g_vars->scene04_bottleIsTaken) {
+				but->startMovement(MV_BTN_CLICK, 0, -1);
+				g_vars->scene04_hand->startMovement(MV_HND_POINT, 0, -1);
 			}
 		}
 	}
 }
 
 void sceneHandler04_downLadder(int x, int y) {
-	g_vars->scene04_ladder->startMove(g_nmi->_aniMan, x + g_vars->scene04_ladder->_ladder_field_20, y + g_vars->scene04_ladder->_ladder_field_24, 0, 0);
+	g_vars->scene04_ladder->startMove(g_ngi->_aniMan, x + g_vars->scene04_ladder->_entryOffsetX, y + g_vars->scene04_ladder->_entryOffsetY, 0, 0);
 }
 
-void sceneHandler04_walkClimbLadder(ExCommand *ex) {
-	MessageQueue *mq = new MessageQueue(g_nmi->_globalMessageQueueList->compact());
+void sceneHandler04_walkClimbLadder(Command *ex) {
+	MessageQueue *mq = new MessageQueue(g_ngi->_globalMessageQueueList->compact());
 
-	ExCommand *ex1 = new ExCommand(ANI_MAN, 1, MV_MAN_TOLADDER, 0, 0, 0, 1, 0, 0, 0);
+	Command *ex1 = new Command(ANI_MAN, kCmdStartMovement, MV_MAN_TOLADDER, 0, 0, 0, 1, 0, 0, 0);
 
-	ex1->_param = g_nmi->_aniMan->_odelay;
+	ex1->_param = g_ngi->_aniMan->_copyId;
 	ex1->_excFlags |= 2;
 
-	mq->addExCommandToEnd(ex1);
+	mq->addCommandToEnd(ex1);
 
-	ExCommand *ex2 = new ExCommand(ANI_MAN, 1, MV_MAN_STOPLADDER, 0, 0, 0, 1, 0, 0, 0);
+	Command *ex2 = new Command(ANI_MAN, kCmdStartMovement, MV_MAN_STOPLADDER, 0, 0, 0, 1, 0, 0, 0);
 
-	ex2->_param = g_nmi->_aniMan->_odelay;
+	ex2->_param = g_ngi->_aniMan->_copyId;
 	ex2->_excFlags |= 2;
 
-	mq->addExCommandToEnd(ex2);
+	mq->addCommandToEnd(ex2);
 
-	ExCommand *ex3;
+	Command *ex3;
 
 	if (ex) {
 		ex3 = ex->createClone();
 	} else {
-		ex3 = new ExCommand(0, 17, MSG_SC4_CLICKLADDER, 0, 0, 0, 1, 0, 0, 0);
+		ex3 = new Command(0, kCmdMessage, MSG_SC4_CLICKLADDER, 0, 0, 0, 1, 0, 0, 0);
 		ex3->_excFlags |= 3;
 	}
 
-	mq->addExCommandToEnd(ex3);
+	mq->addCommandToEnd(ex3);
 
 	mq->setFlags(mq->getFlags() | 1);
 
-	mq->chain(nullptr);
+	mq->run(nullptr);
 
 	g_vars->scene04_dudeOnLadder = 1;
 
 	g_vars->scene04_ladder = new MctlLadder;
-	g_vars->scene04_ladder->_ladderX = 1089;
-	g_vars->scene04_ladder->_ladderY = 406;
-	g_vars->scene04_ladder->_ladder_field_14 = 12;
-	g_vars->scene04_ladder->_width = 0;
-	g_vars->scene04_ladder->_height = -40;
-	g_vars->scene04_ladder->_ladder_field_20 = 0;
-	g_vars->scene04_ladder->_ladder_field_24 = -60;
+	g_vars->scene04_ladder->_x = 1089;
+	g_vars->scene04_ladder->_y = 406;
+	g_vars->scene04_ladder->_z = 12;
+	g_vars->scene04_ladder->_stepX = 0;
+	g_vars->scene04_ladder->_stepY = -40;
+	g_vars->scene04_ladder->_entryOffsetX = 0;
+	g_vars->scene04_ladder->_entryOffsetY = -60;
 
-	g_vars->scene04_ladder->attachObject(g_nmi->_aniMan);
+	g_vars->scene04_ladder->attachObject(g_ngi->_aniMan);
 
-	if (g_vars->scene04_soundPlaying) {
-		g_vars->scene04_ladder->_ladmovements.front()->movVars->varUpStart = MV_MAN_STARTLADDER2;
-		g_vars->scene04_ladder->_ladmovements.front()->movVars->varUpGo = MV_MAN_GOLADDER2;
-		g_vars->scene04_ladder->_ladmovements.front()->movVars->varUpStop = MV_MAN_STOPLADDER2;
+	if (g_vars->scene04_ladder->_ladmovements.empty()) {
+		warning("STUB/untested: the ladder could not attach the hero (no Test_Ladder data)");
+	} else if (g_vars->scene04_soundPlaying) {
+		g_vars->scene04_ladder->_ladmovements.front()->movementIds->upStartId = MV_MAN_STARTLADDER2;
+		g_vars->scene04_ladder->_ladmovements.front()->movementIds->upGoId = MV_MAN_GOLADDER2;
+		g_vars->scene04_ladder->_ladmovements.front()->movementIds->upStopId = MV_MAN_STOPLADDER2;
 		g_vars->scene04_ladder->_ladmovements.front()->staticIds[2] = ST_MAN_GOLADDER2;
 	} else {
-		g_vars->scene04_ladder->_ladmovements.front()->movVars->varUpStart = MV_MAN_STARTLADDER;
-		g_vars->scene04_ladder->_ladmovements.front()->movVars->varUpGo = MV_MAN_GOLADDER;
-		g_vars->scene04_ladder->_ladmovements.front()->movVars->varUpStop = MV_MAN_STOPLADDER;
+		g_vars->scene04_ladder->_ladmovements.front()->movementIds->upStartId = MV_MAN_STARTLADDER;
+		g_vars->scene04_ladder->_ladmovements.front()->movementIds->upGoId = MV_MAN_GOLADDER;
+		g_vars->scene04_ladder->_ladmovements.front()->movementIds->upStopId = MV_MAN_STOPLADDER;
 		g_vars->scene04_ladder->_ladmovements.front()->staticIds[2] = ST_MAN_GOLADDER;
 	}
 
-	g_nmi->_aniMan->_priority = 12;
+	g_ngi->_aniMan->_z = 12;
 
-	getSc2MctlCompoundBySceneId(g_nmi->_currentScene->_sceneId)->deactivate();
-	getGameLoaderInteractionController()->disableFlag24();
+	getSc2MctlCompoundBySceneId(g_ngi->_currentScene->_sceneId)->deactivate();
+	getGameLoaderInteractionController()->disable();
 }
 
 void sceneHandler04_clickLadder() {
-	g_vars->scene04_dudePosX = g_nmi->_aniMan->_ox;
-	g_vars->scene04_dudePosY = g_nmi->_aniMan->_oy;
+	g_vars->scene04_dudePosX = g_ngi->_aniMan->pivotX();
+	g_vars->scene04_dudePosY = g_ngi->_aniMan->pivotY();
 
 	if (g_vars->scene04_dudeOnLadder) {
-		if (!g_nmi->_aniMan->isIdle() || (g_nmi->_aniMan->_flags & 0x100)) {
+		if (!g_ngi->_aniMan->isIdle() || (g_ngi->_aniMan->_flags & 0x100)) {
 			g_vars->scene04_ladderClickable = true;
 		} else {
-			int h3 = 3 * g_vars->scene04_ladder->_height;
-			int half = abs(g_vars->scene04_ladder->_height) / 2;
-			int start = g_vars->scene04_ladder->_ladderY - g_vars->scene04_ladder->_ladder_field_24;
+			int h3 = 3 * g_vars->scene04_ladder->_stepY;
+			int half = g_vars->scene04_ladder->_stepY / 2;
+			int start = g_vars->scene04_ladder->_y - g_vars->scene04_ladder->_entryOffsetY;
 			int min = 2 * h3 + start + half + 1;
 			int max =     h3 + start - half - 1;
 
@@ -391,16 +413,16 @@ void sceneHandler04_clickLadder() {
 			g_vars->scene04_ladderClickable = false;
 		}
 	} else {
-		if (g_nmi->_aniMan->isIdle() && !(g_nmi->_aniMan->_flags & 0x100)) {
+		if (g_ngi->_aniMan->isIdle() && !(g_ngi->_aniMan->_flags & 0x100)) {
 			if (abs(1095 - g_vars->scene04_dudePosX) > 1 || abs(434 - g_vars->scene04_dudePosY) > 1) {
-				MessageQueue *mq = getSc2MctlCompoundBySceneId(g_nmi->_currentScene->_sceneId)->startMove(g_nmi->_aniMan, 1095, 434, 1, ST_MAN_UP);
+				MessageQueue *mq = getSc2MctlCompoundBySceneId(g_ngi->_currentScene->_sceneId)->startMove(g_ngi->_aniMan, 1095, 434, 1, ST_MAN_UP);
 				if (mq) {
-					ExCommand *ex = new ExCommand(0, 17, MSG_SC4_CLICKLADDER, 0, 0, 0, 1, 0, 0, 0);
+					Command *ex = new Command(0, kCmdMessage, MSG_SC4_CLICKLADDER, 0, 0, 0, 1, 0, 0, 0);
 
 					ex->_excFlags = 3;
-					mq->addExCommandToEnd(ex);
+					mq->addCommandToEnd(ex);
 
-					postExCommand(g_nmi->_aniMan->_id, 2, 1095, 434, 0, -1);
+					postExCommand(g_ngi->_aniMan->_id, 2, 1095, 434, 0, -1);
 				}
 			} else {
 				sceneHandler04_walkClimbLadder(nullptr);
@@ -410,129 +432,129 @@ void sceneHandler04_clickLadder() {
 }
 
 void sceneHandler04_jumpOnLadder() {
-	if (g_nmi->_aniMan->_movement && g_nmi->_aniMan->_movement->_id != MV_MAN_LOOKLADDER)
+	if (g_ngi->_aniMan->currMovement() && g_ngi->_aniMan->currMovement()->_id != MV_MAN_LOOKLADDER)
 		return;
 
-	if (g_nmi->_aniMan->_statics->_staticsId != ST_MAN_STANDLADDER && g_nmi->_aniMan->_statics->_staticsId != ST_MAN_LADDERDOWN)
+	if (g_ngi->_aniMan->currStatics()->_id != ST_MAN_STANDLADDER && g_ngi->_aniMan->currStatics()->_id != ST_MAN_LADDERDOWN)
 		return;
 
-	g_nmi->_aniMan->changeStatics2(ST_MAN_LADDERDOWN);
+	g_ngi->_aniMan->setStatic(ST_MAN_LADDERDOWN);
 
-	g_nmi->_aniMan->_flags |= 0x100;
+	g_ngi->_aniMan->_flags |= 0x100;
 
 	AniHandler aniHandler;
 	MakeQueueStruct mkQueue;
 
 	aniHandler.attachObject(ANI_MAN);
 
-	mkQueue.ani = g_nmi->_aniMan;
+	mkQueue.ani = g_ngi->_aniMan;
 	mkQueue.staticsId2 = ST_MAN_ONPLANK;
 	mkQueue.x1 = 938;
 	mkQueue.y1 = 442;
-	mkQueue.field_1C = 10;
-	mkQueue.field_10 = 1;
+	mkQueue.destZ = 10;
+	mkQueue.cycleCount = 1;
 	mkQueue.flags = 78;
 	mkQueue.movementId = MV_MAN_JUMPONPLANK;
 
 	MessageQueue *mq = aniHandler.makeRunQueue(&mkQueue);
 
 	if (mq) {
-		mq->_flags |= 1;
+		mq->_objectFlags |= 1;
 
-		if (!mq->chain(g_nmi->_aniMan))
+		if (!mq->run(g_ngi->_aniMan))
 			delete mq;
 
-		g_nmi->_aniMan->_priority = 10;
+		g_ngi->_aniMan->_z = 10;
 	}
 
-	g_vars->scene04_ladderOffset = g_vars->scene04_ladder->collisionDetection(g_nmi->_aniMan);
+	g_vars->scene04_ladderOffset = g_vars->scene04_ladder->getCurrentStep(g_ngi->_aniMan);
 }
 
 void sceneHandler04_clickPlank() {
 	if (sceneHandler04_friesAreWalking())
 		sceneHandler04_jumpOnLadder();
 	else if (g_vars->scene04_dudeOnLadder)
-		g_nmi->playSound(SND_4_033, 0);
+		g_ngi->playSound(SND_4_033, 0);
 	else if (!g_vars->scene04_soundPlaying)
-		chainQueue(QU_PNK_CLICK, 0);
+		runQueue(QU_PNK_CLICK, 0);
 }
 
-void sceneHandler04_dropBottle() {
+void sceneHandler04_doDropBottle() {
 	g_vars->scene04_bottleIsDropped = true;
 	g_vars->scene04_bottleY = 10;
 	g_vars->scene04_bottleWeight = 0;
 
 	while (g_vars->scene04_kozyawkiAni.size()) {
-		StaticANIObject *koz = g_vars->scene04_kozyawkiAni.front();
+		AniObject *koz = g_vars->scene04_kozyawkiAni.front();
 		g_vars->scene04_kozyawkiAni.pop_front();
 
-		for (Common::List<GameObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it)
+		for (Common::List<VisibleObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it)
 			if (*it == koz) {
 				g_vars->scene04_bottleObjList.erase(it);
 				break;
 			}
 
-		koz->queueMessageQueue(nullptr);
+		koz->setQueue(nullptr);
 		koz->hide();
 
 		g_vars->scene04_kozyawkiObjList.push_back(koz);
 	}
 
-	g_vars->scene04_hand->changeStatics2(ST_HND_EMPTY);
+	g_vars->scene04_hand->setStatic(ST_HND_EMPTY);
 
-	g_vars->scene04_hand->setOXY(429, 21);
-	g_vars->scene04_hand->_priority = 15;
+	g_vars->scene04_hand->setPos(429, 21);
+	g_vars->scene04_hand->_z = 15;
 }
 
-void sceneHandler04_gotoLadder(ExCommand *ex) {
+void sceneHandler04_gotoLadder(Command *ex) {
 	AniHandler aniHandler;
 	MakeQueueStruct mkQueue;
 
 	aniHandler.attachObject(ANI_MAN);
 
-	mkQueue.ani = g_nmi->_aniMan;
+	mkQueue.ani = g_ngi->_aniMan;
 	mkQueue.staticsId2 = ST_MAN_UP;
 	mkQueue.x1 = 1095;
 	mkQueue.y1 = 434;
-	mkQueue.field_1C = 12;
-	mkQueue.field_10 = 1;
+	mkQueue.destZ = 12;
+	mkQueue.cycleCount = 1;
 	mkQueue.flags = 78;
 	mkQueue.movementId = MV_MAN_PLANKTOLADDER;
 
 	MessageQueue *mq = aniHandler.makeRunQueue(&mkQueue);
 
 	if (mq) {
-		mq->deleteExCommandByIndex(mq->getCount() - 1, 1);
+		mq->removeCommand(mq->getCount() - 1, 1);
 
-		ExCommand *ex1 = new ExCommand(ANI_MAN, 1, MV_MAN_TOLADDER, 0, 0, 0, 1, 0, 0, 0);
+		Command *ex1 = new Command(ANI_MAN, kCmdStartMovement, MV_MAN_TOLADDER, 0, 0, 0, 1, 0, 0, 0);
 		ex1->_excFlags = 2;
-		ex1->_field_24 = 1;
+		ex1->_wait = 1;
 		ex1->_param = -1;
-		mq->addExCommandToEnd(ex1);
+		mq->addCommandToEnd(ex1);
 
-		ExCommand *ex2 = new ExCommand(ANI_MAN, 1, MV_MAN_STOPLADDER, 0, 0, 0, 1, 0, 0, 0);
+		Command *ex2 = new Command(ANI_MAN, kCmdStartMovement, MV_MAN_STOPLADDER, 0, 0, 0, 1, 0, 0, 0);
 		ex2->_excFlags = 2;
-		ex2->_field_24 = 1;
+		ex2->_wait = 1;
 		ex2->_param = -1;
-		mq->addExCommandToEnd(ex2);
+		mq->addCommandToEnd(ex2);
 
-		ExCommand *ex3 = new ExCommand(g_nmi->_aniMan->_id, 34, 256, 0, 0, 0, 1, 0, 0, 0);
+		Command *ex3 = new Command(g_ngi->_aniMan->_id, kCmdSetFlags, 256, 0, 0, 0, 1, 0, 0, 0);
 		ex3->_z = 256;
 		ex3->_messageNum = 0;
 		ex3->_excFlags |= 3;
-		mq->addExCommandToEnd(ex3);
+		mq->addCommandToEnd(ex3);
 
 		if (ex) {
-			ExCommand *ex4 = ex->createClone();
+			Command *ex4 = ex->createClone();
 
-			mq->addExCommandToEnd(ex4);
+			mq->addCommandToEnd(ex4);
 		}
 
 		mq->setFlags(mq->getFlags() | 1);
 
-		if (mq->chain(g_nmi->_aniMan)) {
-			g_nmi->_aniMan->_priority = 12;
-			g_nmi->_aniMan->_flags |= 0x100;
+		if (mq->run(g_ngi->_aniMan)) {
+			g_ngi->_aniMan->_z = 12;
+			g_ngi->_aniMan->_flags |= 0x100;
 		} else {
 			delete mq;
 		}
@@ -542,12 +564,12 @@ void sceneHandler04_gotoLadder(ExCommand *ex) {
 }
 
 void sceneHandler04_lowerPlank() {
-	g_vars->scene04_plank->startAnim(MV_PNK_WEIGHTRIGHT, 0, -1);
+	g_vars->scene04_plank->startMovement(MV_PNK_WEIGHTRIGHT, 0, -1);
 }
 
 void sceneHandler04_manFromBottle() {
-	for (Common::List<GameObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it)
-		if (*it == g_nmi->_aniMan) {
+	for (Common::List<VisibleObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it)
+		if (*it == g_ngi->_aniMan) {
 			g_vars->scene04_bottleObjList.erase(it);
 			g_vars->scene04_bottleWeight -= 9;
 			break;
@@ -558,23 +580,23 @@ void sceneHandler04_manFromBottle() {
 
 	g_vars->scene04_ladder = nullptr;
 
-	getSc2MctlCompoundBySceneId(g_nmi->_currentScene->_sceneId)->activate();
-	getGameLoaderInteractionController()->enableFlag24();
+	getSc2MctlCompoundBySceneId(g_ngi->_currentScene->_sceneId)->activate();
+	getGameLoaderInteractionController()->enable();
 }
 
 void sceneHandler04_manToBottle() {
-	g_vars->scene04_bottleObjList.push_back(g_nmi->_aniMan);
+	g_vars->scene04_bottleObjList.push_back(g_ngi->_aniMan);
 	g_vars->scene04_springOffset = 5;
 	g_vars->scene04_bottleWeight += 9;
-	g_nmi->_aniMan2 = g_nmi->_aniMan;
+	g_ngi->_aniMan2 = g_ngi->_aniMan;
 	g_vars->scene04_dudeInBottle = 1;
 }
 
 void sceneHandler04_raisePlank() {
-	g_vars->scene04_plank->startAnim(MV_PNK_WEIGHTLEFT, 0, -1);
+	g_vars->scene04_plank->startMovement(MV_PNK_WEIGHTLEFT, 0, -1);
 }
 
-MessageQueue *sceneHandler04_kozFly3(StaticANIObject *ani, double phase) {
+MessageQueue *sceneHandler04_kozFly3(AniObject *ani, double phase) {
 	AniHandler aniHandler;
 	MakeQueueStruct mkQueue;
 
@@ -586,46 +608,46 @@ MessageQueue *sceneHandler04_kozFly3(StaticANIObject *ani, double phase) {
 	mkQueue.staticsId2 = ST_KZW_SIT;
 	mkQueue.x1 = (int)(723.0 - phase * 185.0);
 	mkQueue.y1 = 486;
-	mkQueue.field_1C = 10;
-	mkQueue.field_10 = 1;
+	mkQueue.destZ = 10;
+	mkQueue.cycleCount = 1;
 	mkQueue.flags = 78;
 	mkQueue.movementId = MV_KZW_JUMP;
 
 	MessageQueue *mq = aniHandler.makeRunQueue(&mkQueue);
 
 	if (mq) {
-		ExCommand *ex = new ExCommand(ANI_KOZAWKA, 1, MV_KZW_STANDUP, 0, 0, 0, 1, 0, 0, 0);
+		Command *ex = new Command(ANI_KOZAWKA, kCmdStartMovement, MV_KZW_STANDUP, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 2;
-		ex->_param = ani->_odelay;
-		mq->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq->addCommandToEnd(ex);
 
-		ex = new ExCommand(ANI_KOZAWKA, 1, MV_KZW_TURN, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_KOZAWKA, kCmdStartMovement, MV_KZW_TURN, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 2;
-		ex->_param = ani->_odelay;
-		mq->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq->addCommandToEnd(ex);
 
 		for (int i = 0; i < 5; i++) {
-			ex = new ExCommand(ANI_KOZAWKA, 1, rMV_KZW_GOR, 0, 0, 0, 1, 0, 0, 0);
+			ex = new Command(ANI_KOZAWKA, kCmdStartMovement, rMV_KZW_GOR, 0, 0, 0, 1, 0, 0, 0);
 			ex->_excFlags |= 2;
-			ex->_param = ani->_odelay;
-			mq->addExCommandToEnd(ex);
+			ex->_param = ani->_copyId;
+			mq->addCommandToEnd(ex);
 		}
 
-		ex = new ExCommand(ANI_KOZAWKA, 6, 0, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_KOZAWKA, kCmdHide, 0, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 3;
-		ex->_param = ani->_odelay;
-		mq->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq->addCommandToEnd(ex);
 
-		ex = new ExCommand(ANI_KOZAWKA, 17, MSG_KOZAWRESTART, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_KOZAWKA, kCmdMessage, MSG_KOZAWRESTART, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 3;
-		ex->_param = ani->_odelay;
-		mq->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq->addCommandToEnd(ex);
 	}
 
 	return mq;
 }
 
-MessageQueue *sceneHandler04_kozFly5(StaticANIObject *ani, double phase) {
+MessageQueue *sceneHandler04_kozFly5(AniObject *ani, double phase) {
 	AniHandler aniHandler;
 	MakeQueueStruct mkQueue;
 
@@ -636,9 +658,9 @@ MessageQueue *sceneHandler04_kozFly5(StaticANIObject *ani, double phase) {
 	mkQueue.ani = ani;
 	mkQueue.staticsId2 = ST_KZW_JUMPOUT;
 	mkQueue.x1 = 525;
-	mkQueue.y1 = (int)(344.0 - (double)(320 - g_vars->scene04_bottle->_oy) * phase);
-	mkQueue.field_1C = 10;
-	mkQueue.field_10 = 1;
+	mkQueue.y1 = (int)(344.0 - (double)(320 - g_vars->scene04_bottle->_y) * phase);
+	mkQueue.destZ = 10;
+	mkQueue.cycleCount = 1;
 	mkQueue.flags = 78;
 	mkQueue.movementId = MV_KZW_JUMPHIT;
 
@@ -649,47 +671,49 @@ MessageQueue *sceneHandler04_kozFly5(StaticANIObject *ani, double phase) {
 	mkQueue.staticsId1 = ST_KZW_JUMPOUT;
 	mkQueue.staticsId2 = ST_KZW_SIT;
 	mkQueue.x2 = 525;
-	mkQueue.y2 = (int)(344.0 - (double)(320 - g_vars->scene04_bottle->_oy) * phase);
+	mkQueue.y2 = (int)(344.0 - (double)(320 - g_vars->scene04_bottle->_y) * phase);
 	mkQueue.y1 = 486;
-	mkQueue.field_1C = 10;
-	mkQueue.field_10 = 1;
+	mkQueue.destZ = 10;
+	mkQueue.cycleCount = 1;
 	mkQueue.flags = 117;
 	mkQueue.movementId = MV_KZW_JUMPOUT;
 
 	MessageQueue *mq2 = aniHandler.makeRunQueue(&mkQueue);
 
 	if (mq1 && mq2) {
-		mq1->addExCommandToEnd(mq2->getExCommandByIndex(0)->createClone());
+		mq1->addCommandToEnd(mq2->getCommandByIndex(0)->createClone());
 
 		delete mq2;
 		mq2 = nullptr;
 
-		ExCommand *ex = new ExCommand(ANI_KOZAWKA, 1, MV_KZW_STANDUP, 0, 0, 0, 1, 0, 0, 0);
+		Command *ex = new Command(ANI_KOZAWKA, kCmdStartMovement, MV_KZW_STANDUP, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 2;
-		ex->_param = ani->_odelay;
-		mq1->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq1->addCommandToEnd(ex);
 
-		ex = new ExCommand(ANI_KOZAWKA, 1, MV_KZW_TURN, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_KOZAWKA, kCmdStartMovement, MV_KZW_TURN, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 2;
-		ex->_param = ani->_odelay;
-		mq1->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq1->addCommandToEnd(ex);
 
 		for (int i = 0; i < 5; i++) {
-			ex = new ExCommand(ANI_KOZAWKA, 1, rMV_KZW_GOR, 0, 0, 0, 1, 0, 0, 0);
+			ex = new Command(ANI_KOZAWKA, kCmdStartMovement, rMV_KZW_GOR, 0, 0, 0, 1, 0, 0, 0);
 			ex->_excFlags |= 2;
-			ex->_param = ani->_odelay;
-			mq1->addExCommandToEnd(ex);
+			ex->_param = ani->_copyId;
+			mq1->addCommandToEnd(ex);
 		}
 
-		ex = new ExCommand(ANI_KOZAWKA, 6, 0, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_KOZAWKA, kCmdHide, 0, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 3;
-		ex->_param = ani->_odelay;
-		mq1->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq1->addCommandToEnd(ex);
 
-		ex = new ExCommand(ANI_KOZAWKA, 17, MSG_KOZAWRESTART, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_KOZAWKA, kCmdMessage, MSG_KOZAWRESTART, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 3;
-		ex->_param = ani->_odelay;
-		mq1->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq1->addCommandToEnd(ex);
+
+		ani->_z = 10;
 	}
 
 	if (mq2)
@@ -698,7 +722,7 @@ MessageQueue *sceneHandler04_kozFly5(StaticANIObject *ani, double phase) {
 	return mq1;
 }
 
-MessageQueue *sceneHandler04_kozFly6(StaticANIObject *ani) {
+MessageQueue *sceneHandler04_kozFly6(AniObject *ani) {
 	AniHandler aniHandler;
 	MakeQueueStruct mkQueue;
 
@@ -708,32 +732,32 @@ MessageQueue *sceneHandler04_kozFly6(StaticANIObject *ani) {
 
 	mkQueue.ani = ani;
 	mkQueue.staticsId2 = ST_KZW_SIT;
-	mkQueue.x1 = 397 - 4 * g_nmi->_rnd.getRandomNumber(1);
-	mkQueue.field_1C = ani->_priority;
-	mkQueue.y1 = g_vars->scene04_bottle->_oy - 4 * g_nmi->_rnd.getRandomNumber(1) + 109;
-	mkQueue.field_10 = 1;
+	mkQueue.x1 = 397 - 4 * g_ngi->_rnd.getRandomNumber(32767) / 0x7FFF;
+	mkQueue.destZ = ani->_z;
+	mkQueue.y1 = g_vars->scene04_bottle->_y - 4 * g_ngi->_rnd.getRandomNumber(32767) / 0x7FFF + 109;
+	mkQueue.cycleCount = 1;
 	mkQueue.flags = 78;
 	mkQueue.movementId = MV_KZW_JUMPROTATE;
 
 	MessageQueue *mq = aniHandler.makeRunQueue(&mkQueue);
 
 	if (mq) {
-		mq->deleteExCommandByIndex(mq->getCount() - 1, 1);
+		mq->removeCommand(mq->getCount() - 1, 1);
 
-		ExCommand *ex = new ExCommand(ANI_KOZAWKA, 1, MV_KZW_STANDUP, 0, 0, 0, 1, 0, 0, 0);
+		Command *ex = new Command(ANI_KOZAWKA, kCmdStartMovement, MV_KZW_STANDUP, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 2;
-		ex->_param = ani->_odelay;
-		mq->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq->addCommandToEnd(ex);
 
-		ex = new ExCommand(ANI_KOZAWKA, 1, MV_KZW_GOR, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_KOZAWKA, kCmdStartMovement, MV_KZW_GOR, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 2;
-		ex->_param = ani->_odelay;
-		mq->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq->addCommandToEnd(ex);
 
-		ex = new ExCommand(ANI_KOZAWKA, 1, MV_KZW_RAISEHEAD, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_KOZAWKA, kCmdStartMovement, MV_KZW_RAISEHEAD, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 2;
-		ex->_param = ani->_odelay;
-		mq->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq->addCommandToEnd(ex);
 
 		g_vars->scene04_kozHeadRaised = true;
 	}
@@ -742,12 +766,12 @@ MessageQueue *sceneHandler04_kozFly6(StaticANIObject *ani) {
 }
 
 void sceneHandler04_kozMove(Movement *mov, int from, int to, Common::Point *points, double phase) {
-	for (int i = from; i < to; i++) {
-		mov->setDynamicPhaseIndex(i);
+	for (int i = from; i <= to; i++) {
+		mov->setCurFrame(i);
 
 		Common::Point *p;
 		if (mov->_framePosOffsets.size()) {
-			p = &mov->_framePosOffsets[mov->_currDynamicPhaseIndex];
+			p = &mov->_framePosOffsets[mov->_curFrame];
 		} else {
 			p = &mov->_somePoint;
 			p->x = 0;
@@ -758,7 +782,7 @@ void sceneHandler04_kozMove(Movement *mov, int from, int to, Common::Point *poin
 	}
 }
 
-MessageQueue *sceneHandler04_kozFly7(StaticANIObject *ani, double phase) {
+MessageQueue *sceneHandler04_kozFly7(AniObject *ani, double phase) {
 	AniHandler aniHandler;
 	MakeQueueStruct mkQueue;
 
@@ -770,44 +794,44 @@ MessageQueue *sceneHandler04_kozFly7(StaticANIObject *ani, double phase) {
 	mkQueue.staticsId2 = 560;
 	mkQueue.x1 = (int)(250.0 - phase * 100.0);
 	mkQueue.y1 = 455;
-	mkQueue.field_1C = 10;
-	mkQueue.field_10 = 1;
+	mkQueue.destZ = 10;
+	mkQueue.cycleCount = 1;
 	mkQueue.flags = 78;
 	mkQueue.movementId = MV_KZW_JUMPROTATE;
 
 	MessageQueue *mq = aniHandler.makeRunQueue(&mkQueue);
 
 	if (mq) {
-		sceneHandler04_kozMove(ani->getMovementById(MV_KZW_JUMPROTATE), 1, 9, g_vars->scene04_jumpRotateKozyawki, phase * 0.5 + 1.5);
+		sceneHandler04_kozMove(ani->getMovement(MV_KZW_JUMPROTATE), 1, 9, g_vars->scene04_jumpRotateKozyawki, phase * 0.5 + 1.5);
 
-		ani->_priority = 10;
+		ani->_z = 10;
 
-		ExCommand *ex = new ExCommand(ANI_KOZAWKA, 1, MV_KZW_STANDUP, 0, 0, 0, 1, 0, 0, 0);
+		Command *ex = new Command(ANI_KOZAWKA, kCmdStartMovement, MV_KZW_STANDUP, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 2;
-		ex->_param = ani->_odelay;
-		mq->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq->addCommandToEnd(ex);
 
-		ex = new ExCommand(ANI_KOZAWKA, 1, MV_KZW_TURN, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_KOZAWKA, kCmdStartMovement, MV_KZW_TURN, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 2;
-		ex->_param = ani->_odelay;
-		mq->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq->addCommandToEnd(ex);
 
 		for (int i = 0; i < 2; i++) {
-			ex = new ExCommand(ANI_KOZAWKA, 1, rMV_KZW_GOR, 0, 0, 0, 1, 0, 0, 0);
+			ex = new Command(ANI_KOZAWKA, kCmdStartMovement, rMV_KZW_GOR, 0, 0, 0, 1, 0, 0, 0);
 			ex->_excFlags |= 2;
-			ex->_param = ani->_odelay;
-			mq->addExCommandToEnd(ex);
+			ex->_param = ani->_copyId;
+			mq->addCommandToEnd(ex);
 		}
 
-		ex = new ExCommand(ANI_KOZAWKA, 6, 0, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_KOZAWKA, kCmdHide, 0, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 3;
-		ex->_param = ani->_odelay;
-		mq->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq->addCommandToEnd(ex);
 
-		ex = new ExCommand(ANI_KOZAWKA, 17, MSG_KOZAWRESTART, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_KOZAWKA, kCmdMessage, MSG_KOZAWRESTART, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 3;
-		ex->_param = ani->_odelay;
-		mq->addExCommandToEnd(ex);
+		ex->_param = ani->_copyId;
+		mq->addCommandToEnd(ex);
 	}
 
 	return mq;
@@ -838,14 +862,14 @@ static const int kozTrajectory6[] = {
 };
 
 void sceneHandler04_shootKozyawka() {
-	g_vars->scene04_plank->changeStatics2(ST_PNK_WEIGHTRIGHT);
+	g_vars->scene04_plank->setStatic(ST_PNK_WEIGHTRIGHT);
 
 	if (!g_vars->scene04_walkingKozyawka)
 		return;
 
-	if (g_vars->scene04_walkingKozyawka->_movement) {
-		if (g_vars->scene04_walkingKozyawka->_movement->_id == MV_KZW_WALKPLANK) {
-			int dphase = g_vars->scene04_walkingKozyawka->_movement->_currDynamicPhaseIndex;
+	if (g_vars->scene04_walkingKozyawka->currMovement()) {
+		if (g_vars->scene04_walkingKozyawka->currMovement()->_id == MV_KZW_WALKPLANK) {
+			int dphase = g_vars->scene04_walkingKozyawka->currMovement()->_curFrame;
 
 			if (dphase < 41) {
 				int col = 3 * dphase / 15;
@@ -870,9 +894,9 @@ void sceneHandler04_shootKozyawka() {
 						phase = kozTrajectory6[idx];
 				}
 
-				g_vars->scene04_walkingKozyawka->queueMessageQueue(nullptr);
-				g_vars->scene04_walkingKozyawka->_movement = nullptr;
-				g_vars->scene04_walkingKozyawka->_statics = g_vars->scene04_walkingKozyawka->getStaticsById(ST_KZW_RIGHT);
+				g_vars->scene04_walkingKozyawka->setQueue(nullptr);
+				g_vars->scene04_walkingKozyawka->setCurMovement(nullptr);
+				g_vars->scene04_walkingKozyawka->setCurStatics(g_vars->scene04_walkingKozyawka->getStatic(ST_KZW_RIGHT));
 
 				MessageQueue *mq;
 
@@ -892,7 +916,7 @@ void sceneHandler04_shootKozyawka() {
 				if (mq) {
 					g_vars->scene04_lastKozyawka = g_vars->scene04_walkingKozyawka;
 
-					if (!mq->chain(g_vars->scene04_walkingKozyawka) )
+					if (!mq->run(g_vars->scene04_walkingKozyawka) )
 						delete mq;
 				}
 			}
@@ -900,43 +924,43 @@ void sceneHandler04_shootKozyawka() {
 	}
 
 	if (g_vars->scene04_ladderOffset > 3)
-		g_nmi->_aniMan->changeStatics1(ST_MAN_LOOKPLANK);
+		g_ngi->_aniMan->moveToStatic(ST_MAN_LOOKPLANK);
 
 	g_vars->scene04_kozyawkaOnLadder = true;
 }
 
-void sceneHandler04_showCoin() {
-	StaticANIObject *ani = g_nmi->_currentScene->getStaticANIObject1ById(ANI_SC4_COIN, -1);
+void sceneHandler04_doShowCoin() {
+	AniObject *ani = g_ngi->_currentScene->findAniObjectByCopy(ANI_SC4_COIN);
 
 	if (ani) {
 		ani->show1(MV_BDG_OPEN, MV_MAN_GOU, MV_SC4_COIN_default, 0);
 
-		ani->_priority = 40;
+		ani->_z = 40;
 	}
 }
 
 void sceneHandler04_stopSound() {
 	g_vars->scene04_soundPlaying = false;
 
-	g_nmi->stopSoundStream2();
+	g_ngi->stopSoundStream2();
 }
 
-void sceneHandler04_animOutOfBottle(ExCommand *ex) {
-	g_nmi->_aniMan->changeStatics2(ST_MAN_SIT);
+void sceneHandler04_animOutOfBottle(Command *ex) {
+	g_ngi->_aniMan->setStatic(ST_MAN_SIT);
 
-	MessageQueue *mq = new MessageQueue(g_nmi->_currentScene->getMessageQueueById(QU_SC4_MANFROMBOTTLE), 0, 0);
+	MessageQueue *mq = new MessageQueue(g_ngi->_currentScene->findMessageQueue(QU_SC4_MANFROMBOTTLE), 0, 0);
 
 	if (ex) {
-		ExCommand *newex = ex->createClone();
+		Command *newex = ex->createClone();
 
-		mq->addExCommandToEnd(newex);
+		mq->addCommandToEnd(newex);
 	  }
 
-	mq->_flags |= 1;
-	mq->chain(nullptr);
+	mq->_objectFlags |= 1;
+	mq->run(nullptr);
 
 	g_vars->scene04_dudeInBottle = false;
-	g_nmi->_behaviorManager->setFlagByStaticAniObject(g_nmi->_aniMan, 1);
+	g_ngi->_behaviorManager->enableAllQueuesForAni(g_ngi->_aniMan, 1);
 }
 
 void sceneHandler04_walkKozyawka() {
@@ -948,22 +972,22 @@ void sceneHandler04_walkKozyawka() {
 		g_vars->scene04_walkingKozyawka = g_vars->scene04_kozyawkiObjList.front();
 		g_vars->scene04_kozyawkiObjList.pop_front();
 
-		MessageQueue *mq = new MessageQueue(g_nmi->_currentScene->getMessageQueueById(QU_KOZAW_WALK), 0, 1);
-		mq->setParamInt(-1, g_vars->scene04_walkingKozyawka->_odelay);
-		mq->chain(nullptr);
+		MessageQueue *mq = new MessageQueue(g_ngi->_currentScene->findMessageQueue(QU_KOZAW_WALK), 0, 1);
+		mq->setObjectCopy(-1, g_vars->scene04_walkingKozyawka->_copyId);
+		mq->run(nullptr);
 	}
 }
 
 void sceneHandler04_bottleUpdateObjects(int off) {
-	for (Common::List<GameObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it) {
+	for (Common::List<VisibleObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it) {
 		if ((*it)->_objtype == kObjTypeStaticANIObject) {
-			StaticANIObject *st = static_cast<StaticANIObject *>(*it);
+			AniObject *st = static_cast<AniObject *>(*it);
 
-			st->setOXY(st->_ox, off + st->_oy);
+			st->setPos(st->pivotX(), off + st->pivotY());
 		} else {
-			GameObject *obj = *it;
+			VisibleObject *obj = *it;
 
-			obj->setOXY(obj->_ox, off + obj->_oy);
+			obj->setPos(obj->pivotX(), off + obj->pivotY());
 		}
 	}
 }
@@ -1002,31 +1026,31 @@ void sceneHandler04_springWobble() {
 		}
 	}
 
-	int oldpos = g_vars->scene04_spring->getCurrDimensions().y - oldDynIndex;
+	int oldpos = static_cast<int>(g_vars->scene04_spring->getFullSize().y) - oldDynIndex;
 
 	if (g_vars->scene04_dynamicPhaseIndex) {
-		if (!g_vars->scene04_spring->_movement)
-			g_vars->scene04_spring->startAnim(MV_SPR_LOWER, 0, -1);
+		if (!g_vars->scene04_spring->currMovement())
+			g_vars->scene04_spring->startMovement(MV_SPR_LOWER, 0, -1);
 
-		g_vars->scene04_spring->_movement->setDynamicPhaseIndex(g_vars->scene04_dynamicPhaseIndex);
+		g_vars->scene04_spring->currMovement()->setCurFrame(g_vars->scene04_dynamicPhaseIndex);
 	} else {
-		g_vars->scene04_spring->changeStatics2(ST_SPR_UP);
+		g_vars->scene04_spring->setStatic(ST_SPR_UP);
 	}
 
 	if (g_vars->scene04_dynamicPhaseIndex != oldDynIndex) {
-		sceneHandler04_bottleUpdateObjects(oldpos - (g_vars->scene04_spring->getCurrDimensions().y - g_vars->scene04_dynamicPhaseIndex));
+		sceneHandler04_bottleUpdateObjects(oldpos - (static_cast<int>(g_vars->scene04_spring->getFullSize().y) - g_vars->scene04_dynamicPhaseIndex));
 	}
 }
 
 void sceneHandler04_leaveScene() {
-	g_nmi->_aniMan2 = nullptr;
+	g_ngi->_aniMan2 = nullptr;
 
-	MessageQueue *mq = new MessageQueue(g_nmi->_currentScene->getMessageQueueById(QU_SC4_MANTOBOTTLE), 0, 0);
-	ExCommand *ex = nullptr;
+	MessageQueue *mq = new MessageQueue(g_ngi->_currentScene->findMessageQueue(QU_SC4_MANTOBOTTLE), 0, 0);
+	Command *ex = nullptr;
 
 	for (uint i = 0; i < mq->getCount(); i++) {
-		if (mq->getExCommandByIndex(i)->_messageKind == 27) {
-			ex = mq->getExCommandByIndex(i);
+		if (mq->getCommandByIndex(i)->_cmd == kCmdShowFromScene) {
+			ex = mq->getCommandByIndex(i);
 			break;
 		}
 	}
@@ -1035,31 +1059,31 @@ void sceneHandler04_leaveScene() {
 		error("sceneHandler04_leaveScene(): Cannot find exit");
 	}
 
-	ex->_y = g_vars->scene04_bottle->_oy - 304;
+	ex->_y = g_vars->scene04_bottle->_y - 304;
 
-	mq->chain(nullptr);
+	mq->run(nullptr);
 
 	g_vars->scene04_var07 = false;
 	g_vars->scene04_dudeOnLadder = 0;
 
-	g_nmi->_behaviorManager->setFlagByStaticAniObject(g_nmi->_aniMan, 0);
+	g_ngi->_behaviorManager->enableAllQueuesForAni(g_ngi->_aniMan, 0);
 
-	g_nmi->updateMapPiece(PIC_MAP_P03, 1);
+	g_ngi->updateMapPiece(PIC_MAP_P03, 1);
 }
 
 void sceneHandler04_liftBottle() {
-	int newy = g_vars->scene04_bottleY + g_vars->scene04_spring->_oy;
+	int newy = g_vars->scene04_bottleY + g_vars->scene04_spring->pivotY();
 
 	g_vars->scene04_bottleY += 5;
 
-	sceneHandler04_bottleUpdateObjects(newy - g_vars->scene04_spring->_oy);
+	sceneHandler04_bottleUpdateObjects(newy - g_vars->scene04_spring->pivotY());
 
-	g_vars->scene04_spring->setOXY(g_vars->scene04_spring->_ox, newy);
+	g_vars->scene04_spring->setPos(g_vars->scene04_spring->pivotX(), newy);
 
-	if (g_vars->scene04_bottle->_oy >= 226) {
-		sceneHandler04_bottleUpdateObjects(226 - g_vars->scene04_bottle->_oy);
+	if (g_vars->scene04_bottle->_y >= 226) {
+		sceneHandler04_bottleUpdateObjects(226 - g_vars->scene04_bottle->_y);
 
-		g_vars->scene04_spring->setOXY(g_vars->scene04_spring->_ox, 437);
+		g_vars->scene04_spring->setPos(g_vars->scene04_spring->pivotX(), 437);
 		g_vars->scene04_bottleIsDropped = false;
 		g_vars->scene04_handIsDown = false;
 		g_vars->scene04_objectIsTaken = true;
@@ -1067,14 +1091,14 @@ void sceneHandler04_liftBottle() {
 		g_vars->scene04_springOffset = 10;
 		g_vars->scene04_bottleIsTaken = false;
 
-		g_nmi->setObjectState(sO_LowerPipe, g_nmi->getObjectEnumState(sO_LowerPipe, sO_IsClosed));
+		g_ngi->setState(sO_LowerPipe, g_ngi->getStateValue(sO_LowerPipe, sO_IsClosed));
 	}
 }
 
 void sceneHandler04_startSounds(const char *snd1, const char *snd2, const char *snd3) {
-	g_nmi->playOggSound(snd1, g_nmi->_soundStream2);
+	g_ngi->playOggSound(snd1, g_ngi->_soundStream2);
 
-	g_nmi->_stream2playing = true;
+	g_ngi->_stream2playing = true;
 
 	g_vars->scene04_musicStage = 1;
 }
@@ -1085,23 +1109,23 @@ void updateSound() {
 	default:
 		break;
 	case 1:
-		if (!g_nmi->_mixer->isSoundHandleActive(g_nmi->_soundStream2)) {
-			g_nmi->playOggSound("sc4_loop.ogg", g_nmi->_soundStream3);
+		if (!g_ngi->_mixer->isSoundHandleActive(g_ngi->_soundStream2)) {
+			g_ngi->playOggSound("sc4_loop.ogg", g_ngi->_soundStream3);
 			g_vars->scene04_musicStage = 2;
 		}
 		break;
 	case 2:
-		if (!g_nmi->_mixer->isSoundHandleActive(g_nmi->_soundStream3)) {
-			if (g_nmi->_stream2playing) { // Looop it
-				g_nmi->playOggSound("sc4_loop.ogg", g_nmi->_soundStream3);
+		if (!g_ngi->_mixer->isSoundHandleActive(g_ngi->_soundStream3)) {
+			if (g_ngi->_stream2playing) { // Looop it
+				g_ngi->playOggSound("sc4_loop.ogg", g_ngi->_soundStream3);
 			} else {
-				g_nmi->playOggSound("sc4_stop2.ogg", g_nmi->_soundStream4);
+				g_ngi->playOggSound("sc4_stop2.ogg", g_ngi->_soundStream4);
 				g_vars->scene04_musicStage = 3;
 			}
 		}
 		break;
 	case 3:
-		if (!g_nmi->_mixer->isSoundHandleActive(g_nmi->_soundStream4)) {
+		if (!g_ngi->_mixer->isSoundHandleActive(g_ngi->_soundStream4)) {
 			g_vars->scene04_musicStage = 0;
 		}
 		break;
@@ -1110,11 +1134,11 @@ void updateSound() {
 
 void sceneHandler04_goClock() {
 	sceneHandler04_walkKozyawka();
-	chainQueue(QU_SC4_GOCLOCK, 0);
+	runQueue(QU_SC4_GOCLOCK, 0);
 	g_vars->scene04_soundPlaying = true;
 	g_vars->scene04_coinPut = false;
 
-	g_nmi->stopAllSoundStreams();
+	g_ngi->stopAllSoundStreams();
 
 	sceneHandler04_startSounds("sc4_start.ogg", "sc4_loop.ogg", "sc4_stop2.ogg");
 
@@ -1122,32 +1146,32 @@ void sceneHandler04_goClock() {
 }
 
 void sceneHandler04_bigBallOut() {
-	StaticANIObject *ball =  g_nmi->_currentScene->getStaticANIObject1ById(ANI_BIGBALL, -1);
+	AniObject *ball =  g_ngi->_currentScene->findAniObjectByCopy(ANI_BIGBALL);
 
 	if (ball && ball->_flags & 4)
 		for (uint i = 0; i < ball->_movements.size(); i++)
-			ball->_movements[i]->_counterMax = 0;
+			ball->_movements[i]->_loopDelay = 0;
 
 	g_vars->scene04_bigBallIn = false;
 }
 
-void sceneHandler04_leaveLadder(ExCommand *ex) {
-	if (!g_nmi->_aniMan->isIdle())
+void sceneHandler04_leaveLadder(Command *ex) {
+	if (!g_ngi->_aniMan->isIdle())
 		return;
 
-	if (!(g_nmi->_aniMan->_flags & 0x100)) {
-		if (getSc2MctlCompoundBySceneId(g_nmi->_currentScene->_sceneId)->_objtype == kObjTypeMctlCompound) {
-			MctlCompound *mc = static_cast<MctlCompound *>(getSc2MctlCompoundBySceneId(g_nmi->_currentScene->_sceneId));
+	if (!(g_ngi->_aniMan->_flags & 0x100)) {
+		if (getSc2MctlCompoundBySceneId(g_ngi->_currentScene->_sceneId)->_objtype == kObjTypeMctlCompound) {
+			MctlCompound *mc = static_cast<MctlCompound *>(getSc2MctlCompoundBySceneId(g_ngi->_currentScene->_sceneId));
 
-			if (mc->_motionControllers[0]->_movGraphReactObj->pointInRegion(g_nmi->_sceneRect.left + ex->_x, g_nmi->_sceneRect.top + ex->_y)) {
-				if (g_vars->scene04_ladder->collisionDetection(g_nmi->_aniMan)) {
-					MessageQueue *mq = g_vars->scene04_ladder->controllerWalkTo(g_nmi->_aniMan, 0);
+			if (mc->_motionControllers[0]->_movGraphReactObj->hitTest(g_ngi->_sceneRect.left + ex->_x, g_ngi->_sceneRect.top + ex->_y)) {
+				if (g_vars->scene04_ladder->getCurrentStep(g_ngi->_aniMan)) {
+					MessageQueue *mq = g_vars->scene04_ladder->makeQueue(g_ngi->_aniMan, 0);
 
 					if (mq) {
-						mq->addExCommandToEnd(ex->createClone());
+						mq->addCommandToEnd(ex->createClone());
 
-						if (mq->chain(g_nmi->_aniMan) )
-							ex->_messageKind = 0;
+						if (mq->run(g_ngi->_aniMan) )
+							ex->_cmd = kCmdNone;
 						else
 							delete mq;
 
@@ -1157,42 +1181,42 @@ void sceneHandler04_leaveLadder(ExCommand *ex) {
 						}
 					}
 				} else {
-					MessageQueue *mq = new MessageQueue(g_nmi->_globalMessageQueueList->compact());
-					ExCommand *ex1;
+					MessageQueue *mq = new MessageQueue(g_ngi->_globalMessageQueueList->compact());
+					Command *ex1;
 
-					if (g_nmi->_aniMan->_statics->_staticsId == ST_MAN_LADDERDOWN) {
-						ex1 = new ExCommand(ANI_MAN, 1, MV_MAN_LOOKLADDERRV, 0, 0, 0, 1, 0, 0, 0);
-						ex1->_param = g_nmi->_aniMan->_odelay;
+					if (g_ngi->_aniMan->currStatics()->_id == ST_MAN_LADDERDOWN) {
+						ex1 = new Command(ANI_MAN, kCmdStartMovement, MV_MAN_LOOKLADDERRV, 0, 0, 0, 1, 0, 0, 0);
+						ex1->_param = g_ngi->_aniMan->_copyId;
 						ex1->_excFlags |= 2;
-						mq->addExCommandToEnd(ex1);
+						mq->addCommandToEnd(ex1);
 					}
 
-					ex1 = new ExCommand(ANI_MAN, 1, MV_MAN_STARTLADDERD, 0, 0, 0, 1, 0, 0, 0);
-					ex1->_param = g_nmi->_aniMan->_odelay;
+					ex1 = new Command(ANI_MAN, kCmdStartMovement, MV_MAN_STARTLADDERD, 0, 0, 0, 1, 0, 0, 0);
+					ex1->_param = g_ngi->_aniMan->_copyId;
 					ex1->_excFlags |= 2;
-					mq->addExCommandToEnd(ex1);
+					mq->addCommandToEnd(ex1);
 
-					ex1 = new ExCommand(ANI_MAN, 1, MV_MAN_FROMLADDER, 0, 0, 0, 1, 0, 0, 0);
-					ex1->_param = g_nmi->_aniMan->_odelay;
+					ex1 = new Command(ANI_MAN, kCmdStartMovement, MV_MAN_FROMLADDER, 0, 0, 0, 1, 0, 0, 0);
+					ex1->_param = g_ngi->_aniMan->_copyId;
 					ex1->_excFlags |= 2;
-					mq->addExCommandToEnd(ex1);
+					mq->addCommandToEnd(ex1);
 
 					ex1 = ex->createClone();
-					mq->addExCommandToEnd(ex1);
+					mq->addCommandToEnd(ex1);
 
 					mq->setFlags(mq->getFlags() | 1);
 
-					if (mq->chain(g_nmi->_aniMan)) {
+					if (mq->run(g_ngi->_aniMan)) {
 						if (g_vars->scene04_ladder)
 							delete g_vars->scene04_ladder;
 
 						g_vars->scene04_ladder = nullptr;
 						g_vars->scene04_dudeOnLadder = 0;
 
-						ex->_messageKind = 0;
+						ex->_cmd = kCmdNone;
 
 						mc->activate();
-						getGameLoaderInteractionController()->enableFlag24();
+						getGameLoaderInteractionController()->enable();
 					} else {
 						delete mq;
 					}
@@ -1208,23 +1232,23 @@ void sceneHandler04_leaveLadder(ExCommand *ex) {
 }
 
 void sceneHandler04_handTake() {
-	g_vars->scene04_clock->changeStatics2(ST_CLK_CLOSED);
+	g_vars->scene04_clock->setStatic(ST_CLK_CLOSED);
 
 	if (g_vars->scene04_kozyawkiAni.size()) {
 		if (g_vars->scene04_kozyawkiAni.size() == 1) {
-			chainQueue(QU_HND_TAKE1, 0);
+			runQueue(QU_HND_TAKE1, 0);
 			g_vars->scene04_objectIsTaken = false;
 		} else {
-			chainQueue((g_vars->scene04_kozyawkiAni.size() != 2) ? QU_HND_TAKEBOTTLE : QU_HND_TAKE2, 0);
+			runQueue((g_vars->scene04_kozyawkiAni.size() != 2) ? QU_HND_TAKEBOTTLE : QU_HND_TAKE2, 0);
 			g_vars->scene04_objectIsTaken = false;
 		}
 	} else {
-		chainQueue(QU_HND_TAKE0, 0);
+		runQueue(QU_HND_TAKE0, 0);
 		g_vars->scene04_objectIsTaken = false;
 	}
 }
 
-void sceneHandler04_putKozyawkaBack(StaticANIObject *ani) {
+void sceneHandler04_putKozyawkaBack(AniObject *ani) {
 	debugC(2, kDebugSceneLogic, "scene04: putKozyawkaBack");
 
 	g_vars->scene04_bottleObjList.push_back(ani);
@@ -1237,7 +1261,7 @@ void sceneHandler04_putKozyawkaBack(StaticANIObject *ani) {
 	if (g_vars->scene04_kozyawkiAni.size() > 1 )
 		g_vars->scene04_objectIsTaken = false;
 
-	if (g_vars->scene04_kozyawkiAni.size() <= 2 || g_vars->scene04_hand->_movement) {
+	if (g_vars->scene04_kozyawkiAni.size() <= 2 || g_vars->scene04_hand->currMovement()) {
 		sceneHandler04_walkKozyawka();
 	} else {
 		sceneHandler04_handTake();
@@ -1246,17 +1270,17 @@ void sceneHandler04_putKozyawkaBack(StaticANIObject *ani) {
 }
 
 void sceneHandler04_bigBallWalkIn() {
-	StaticANIObject *ball =  g_nmi->_currentScene->getStaticANIObject1ById(ANI_BIGBALL, -1);
+	AniObject *ball =  g_ngi->_currentScene->findAniObjectByCopy(ANI_BIGBALL);
 
 	if (g_vars->scene04_dudeOnLadder
 		 && (!ball || !(ball->_flags & 4))
-		 && g_vars->scene04_ladder->collisionDetection(g_nmi->_aniMan) > 3) {
+		 && g_vars->scene04_ladder->getCurrentStep(g_ngi->_aniMan) > 3) {
 
-		if (!g_nmi->_rnd.getRandomNumber(49)) {
+		if (!g_ngi->_rnd.getRandomNumber(49)) {
 			if (g_vars->scene04_bigBallFromLeft)
-				chainQueue(QU_BALL_WALKR, 0);
+				runQueue(QU_BALL_WALKR, 0);
 			else
-				chainQueue(QU_BALL_WALKL, 0);
+				runQueue(QU_BALL_WALKL, 0);
 
 			g_vars->scene04_bigBallFromLeft = !g_vars->scene04_bigBallFromLeft;
 
@@ -1267,11 +1291,11 @@ void sceneHandler04_bigBallWalkIn() {
 	}
 }
 
-void sceneHandler04_takeBottle() {
+void sceneHandler04_doTakeBottle() {
 	g_vars->scene04_bottleIsTaken = true;
-	g_vars->scene04_hand->_priority = 5;
+	g_vars->scene04_hand->_z = 5;
 
-	g_nmi->setObjectState(sO_LowerPipe, g_nmi->getObjectEnumState(sO_LowerPipe, sO_IsOpened));
+	g_ngi->setState(sO_LowerPipe, g_ngi->getStateValue(sO_LowerPipe, sO_IsOpened));
 }
 
 void sceneHandler04_takeKozyawka() {
@@ -1279,16 +1303,16 @@ void sceneHandler04_takeKozyawka() {
 		if (g_vars->scene04_kozyawkiAni.size() == 1)
 			g_vars->scene04_objectIsTaken = true;
 
-		StaticANIObject *koz = g_vars->scene04_kozyawkiAni.front();
+		AniObject *koz = g_vars->scene04_kozyawkiAni.front();
 		g_vars->scene04_kozyawkiAni.pop_front();
 
 		if (koz) {
-			koz->queueMessageQueue(nullptr);
+			koz->setQueue(nullptr);
 			koz->hide();
 
 			g_vars->scene04_kozyawkiObjList.push_back(koz);
 
-			for (Common::List<GameObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it)
+			for (Common::List<VisibleObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it)
 				if (*it == koz) {
 					g_vars->scene04_bottleObjList.erase(it);
 					break;
@@ -1299,46 +1323,46 @@ void sceneHandler04_takeKozyawka() {
 	}
 }
 
-void sceneHandler04_testPlank(ExCommand *ex) {
-	MessageQueue *mq = g_nmi->_globalMessageQueueList->getMessageQueueById(ex->_parId);
+void sceneHandler04_testPlank(Command *ex) {
+	MessageQueue *mq = g_ngi->_globalMessageQueueList->getMessageQueueById(ex->_parId);
 
 	if (!mq)
 		return;
 
-	if (g_vars->scene04_plank->_movement || !g_vars->scene04_plank->_statics || g_vars->scene04_plank->_statics->_staticsId != ST_PNK_WEIGHTLEFT) {
-		mq->getExCommandByIndex(0)->_messageNum = MV_KZW_TOHOLERV;
+	if (g_vars->scene04_plank->currMovement() || !g_vars->scene04_plank->currStatics() || g_vars->scene04_plank->currStatics()->_id != ST_PNK_WEIGHTLEFT) {
+		mq->getCommandByIndex(0)->_messageNum = MV_KZW_TOHOLERV;
 	} else {
-		mq->getExCommandByIndex(0)->_messageNum = MV_KZW_WALKPLANK;
+		mq->getCommandByIndex(0)->_messageNum = MV_KZW_WALKPLANK;
 	}
 }
 
 void sceneHandler04_updateBottle() {
 	int yoff;
 
-	if (g_vars->scene04_hand->_movement)
-		yoff = g_vars->scene04_hand->_movement->_oy;
+	if (g_vars->scene04_hand->currMovement())
+		yoff = g_vars->scene04_hand->currMovement()->_y;
 	else
-		yoff = g_vars->scene04_hand->_oy;
+		yoff = g_vars->scene04_hand->pivotY();
 
 	int newy = g_vars->scene04_hand->getSomeXY().y + yoff + 140;
 
-	sceneHandler04_bottleUpdateObjects(newy - g_vars->scene04_spring->_oy);
+	sceneHandler04_bottleUpdateObjects(newy - g_vars->scene04_spring->pivotY());
 
-	g_vars->scene04_spring->setOXY(g_vars->scene04_spring->_ox, newy);
+	g_vars->scene04_spring->setPos(g_vars->scene04_spring->pivotX(), newy);
 }
 
-void sceneHandler04_winArcade() {
-	if (g_nmi->getObjectState(sO_LowerPipe) == g_nmi->getObjectEnumState(sO_LowerPipe, sO_IsClosed)
+void sceneHandler04_doWinArcade() {
+	if (g_ngi->getStateId(sO_LowerPipe) == g_ngi->getStateValue(sO_LowerPipe, sO_IsClosed)
 		&& g_vars->scene04_soundPlaying) {
-		g_vars->scene04_clock->changeStatics2(ST_CLK_CLOSED);
-		g_vars->scene04_hand->changeStatics2(ST_HND_EMPTY);
+		g_vars->scene04_clock->setStatic(ST_CLK_CLOSED);
+		g_vars->scene04_hand->setStatic(ST_HND_EMPTY);
 
-		chainQueue(QU_HND_TAKEBOTTLE, 1);
+		runQueue(QU_HND_TAKEBOTTLE, 1);
 
 		if (g_vars->scene04_walkingKozyawka) {
 			g_vars->scene04_kozyawkiObjList.push_back(g_vars->scene04_walkingKozyawka);
 
-			g_vars->scene04_walkingKozyawka->changeStatics2(ST_KZW_EMPTY);
+			g_vars->scene04_walkingKozyawka->setStatic(ST_KZW_EMPTY);
 			g_vars->scene04_walkingKozyawka->hide();
 			g_vars->scene04_walkingKozyawka = nullptr;
 		}
@@ -1346,17 +1370,21 @@ void sceneHandler04_winArcade() {
 		g_vars->scene04_objectIsTaken = false;
 		g_vars->scene04_soundPlaying = false;
 
-		getSc2MctlCompoundBySceneId(g_nmi->_currentScene->_sceneId)->activate();
+		getSc2MctlCompoundBySceneId(g_ngi->_currentScene->_sceneId)->activate();
 
-		getGameLoaderInteractionController()->enableFlag24();
+		getGameLoaderInteractionController()->enable();
 
-		g_nmi->stopSoundStream2();
+		g_ngi->stopSoundStream2();
 	}
 }
 
-int sceneHandler04(ExCommand *ex) {
-	if (ex->_messageKind != 17)
+int sceneHandler04(Command *ex) {
+	if (ex->_cmd != kCmdMessage)
 		return 0;
+
+	// the exe runs the music from the stream callbacks, this state machine is its replacement
+	if (ex->_messageNum == kMsgUpdate)
+		updateSound();
 
 	switch (ex->_messageNum) {
 	case MSG_UPDATEBOTTLE:
@@ -1425,41 +1453,41 @@ int sceneHandler04(ExCommand *ex) {
 		sceneHandler04_testPlank(ex);
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		{
-			g_vars->scene04_dudePosX = g_nmi->_aniMan->_ox;
-			g_vars->scene04_dudePosY = g_nmi->_aniMan->_oy;
+			g_vars->scene04_dudePosX = g_ngi->_aniMan->pivotX();
+			g_vars->scene04_dudePosY = g_ngi->_aniMan->pivotY();
 
 			int res = 0;
 
-			if (g_nmi->_aniMan2) {
-				if (g_nmi->_aniMan->_ox < g_nmi->_sceneRect.left + 200) {
-					g_nmi->_currentScene->_x = g_nmi->_aniMan->_ox - g_nmi->_sceneRect.left - 300;
-					g_nmi->_aniMan->_ox = g_vars->scene04_dudePosX;
+			if (g_ngi->_aniMan2) {
+				if (g_ngi->_aniMan->pivotX() < g_ngi->_sceneRect.left + 200) {
+					g_ngi->_currentScene->_x = g_ngi->_aniMan->pivotX() - g_ngi->_sceneRect.left - 300;
+					g_ngi->_aniMan->setPivotX(g_vars->scene04_dudePosX);
 				}
-				if (g_nmi->_aniMan->_ox > g_nmi->_sceneRect.right - 200) {
-					g_nmi->_currentScene->_x = g_nmi->_aniMan->_ox - g_nmi->_sceneRect.right + 300;
+				if (g_ngi->_aniMan->pivotX() > g_ngi->_sceneRect.right - 200) {
+					g_ngi->_currentScene->_x = g_ngi->_aniMan->pivotX() - g_ngi->_sceneRect.right + 300;
 				}
 
 				res = 1;
 			}
 
-			g_nmi->sceneAutoScrolling();
+			g_ngi->sceneAutoScrolling();
 
-			if (g_nmi->_aniMan2) {
+			if (g_ngi->_aniMan2) {
 				if (g_vars->scene04_soundPlaying) {
-					if (g_nmi->_aniMan->_movement) {
-						if (g_nmi->_aniMan->_movement->_id == MV_MAN_TOLADDER) {
-							g_nmi->_aniMan2 = nullptr;
+					if (g_ngi->_aniMan->currMovement()) {
+						if (g_ngi->_aniMan->currMovement()->_id == MV_MAN_TOLADDER) {
+							g_ngi->_aniMan2 = nullptr;
 
-							if (g_nmi->_sceneRect.left > 380)
-								g_nmi->_currentScene->_x = 380 - g_nmi->_sceneRect.left;
+							if (g_ngi->_sceneRect.left > 380)
+								g_ngi->_currentScene->_x = 380 - g_ngi->_sceneRect.left;
 						}
 					}
 				}
 			} else {
-				if (g_nmi->_aniMan->_movement && g_nmi->_aniMan->_movement->_id == MV_MAN_GOD)
-					g_nmi->_aniMan2 = g_nmi->_aniMan;
+				if (g_ngi->_aniMan->currMovement() && g_ngi->_aniMan->currMovement()->_id == MV_MAN_GOD)
+					g_ngi->_aniMan2 = g_ngi->_aniMan;
 			}
 
 			sceneHandler04_springWobble();
@@ -1473,7 +1501,7 @@ int sceneHandler04(ExCommand *ex) {
 			if (g_vars->scene04_ladderClickable)
 				sceneHandler04_clickLadder();
 
-			if (g_vars->scene04_dudeInBottle && g_vars->scene04_hand->_movement)
+			if (g_vars->scene04_dudeInBottle && g_vars->scene04_hand->currMovement())
 				sceneHandler04_animOutOfBottle(nullptr);
 
 			if (g_vars->scene04_coinPut && g_vars->scene04_clockCanGo && !g_vars->scene04_handIsDown && !g_vars->scene04_soundPlaying)
@@ -1481,9 +1509,9 @@ int sceneHandler04(ExCommand *ex) {
 
 			if (g_vars->scene04_dudeOnLadder) {
 				if (!g_vars->scene04_soundPlaying) {
-					g_nmi->startSceneTrack();
+					g_ngi->startSceneTrack();
 
-					g_nmi->_behaviorManager->updateBehaviors();
+					g_ngi->_behaviorManager->update();
 					return res;
 				}
 
@@ -1494,22 +1522,22 @@ int sceneHandler04(ExCommand *ex) {
 			}
 
 			if (g_vars->scene04_soundPlaying) {
-				g_nmi->_behaviorManager->updateBehaviors();
+				g_ngi->_behaviorManager->update();
 
 				return res;
 			}
 
-			g_nmi->startSceneTrack();
+			g_ngi->startSceneTrack();
 
-			g_nmi->_behaviorManager->updateBehaviors();
+			g_ngi->_behaviorManager->update();
 
 			return res;
 		}
 		break;
 
-	case 29:
+	case kMsgLButtonDown:
 		{
-			int picid = g_nmi->_currentScene->getPictureObjectIdAtPos(ex->_sceneClickX, ex->_sceneClickY);
+			int picid = g_ngi->_currentScene->getPictureObjectIdAtPos(ex->_sceneClickX, ex->_sceneClickY);
 
 			if (g_vars->scene04_dudeInBottle) {
 				sceneHandler04_animOutOfBottle(ex);
@@ -1524,7 +1552,7 @@ int sceneHandler04(ExCommand *ex) {
 
 					sceneHandler04_clickLadder();
 
-					ex->_messageKind = 0;
+					ex->_cmd = kCmdNone;
 
 					break;
 				}
@@ -1534,21 +1562,21 @@ int sceneHandler04(ExCommand *ex) {
 				break;
 			}
 
-			StaticANIObject *ani = g_nmi->_currentScene->getStaticANIObjectAtPos(ex->_sceneClickX, ex->_sceneClickY);
+			AniObject *ani = g_ngi->_currentScene->findAniObjectAtPos(ex->_sceneClickX, ex->_sceneClickY);
 
 			if ((ani && ani->_id == ANI_PLANK) || picid == PIC_SC4_PLANK) {
 				sceneHandler04_clickPlank();
 
-				ex->_messageKind = 0;
+				ex->_cmd = kCmdNone;
 			} else if (g_vars->scene04_dudeOnLadder) {
 				sceneHandler04_leaveLadder(ex);
-			} else if (!ani || !canInteractAny(g_nmi->_aniMan, ani, ex->_param)) {
-				PictureObject *pic = g_nmi->_currentScene->getPictureObjectById(picid, 0);
+			} else if (!ani || !canInteractAny(g_ngi->_aniMan, ani, ex->_param)) {
+				PictureObject *pic = g_ngi->_currentScene->findPictureObjectById(picid, 0);
 
-				if (!pic || !canInteractAny(g_nmi->_aniMan, pic,ex->_param)) {
-					if ((g_nmi->_sceneRect.right - ex->_sceneClickX < 47 && g_nmi->_sceneRect.right < g_nmi->_sceneWidth - 1)
-						|| (ex->_sceneClickX - g_nmi->_sceneRect.left < 47 && g_nmi->_sceneRect.left > 0))
-						g_nmi->processArcade(ex);
+				if (!pic || !canInteractAny(g_ngi->_aniMan, pic,ex->_param)) {
+					if ((g_ngi->_sceneRect.right - ex->_sceneClickX < 47 && g_ngi->_sceneRect.right < g_ngi->_sceneWidth - 1)
+						|| (ex->_sceneClickX - g_ngi->_sceneRect.left < 47 && g_ngi->_sceneRect.left > 0))
+						g_ngi->processArcade(ex);
 				}
 			}
 		}
@@ -1559,7 +1587,7 @@ int sceneHandler04(ExCommand *ex) {
 		break;
 
 	case MSG_CMN_WINARCADE:
-		sceneHandler04_winArcade();
+		sceneHandler04_doWinArcade();
 		break;
 
 	case MSG_SC4_HANDOVER:
@@ -1568,11 +1596,11 @@ int sceneHandler04(ExCommand *ex) {
 		break;
 
 	case MSG_SC4_DROPBOTTLE:
-		sceneHandler04_dropBottle();
+		sceneHandler04_doDropBottle();
 		break;
 
 	case MSG_SC4_COINOUT:
-		g_vars->scene04_clock->changeStatics2(ST_CLK_CLOSED);
+		g_vars->scene04_clock->setStatic(ST_CLK_CLOSED);
 		g_vars->scene04_coinPut = false;
 		sceneHandler04_stopSound();
 
@@ -1588,16 +1616,16 @@ int sceneHandler04(ExCommand *ex) {
 
 	case MSG_SC4_KOZAWFALL:
 		{
-			ExCommand *exnew;
+			Command *exnew;
 
 			if (g_vars->scene04_kozHeadRaised) {
 				sceneHandler04_putKozyawkaBack(g_vars->scene04_lastKozyawka);
 
 				g_vars->scene04_kozHeadRaised = 0;
 
-				exnew = new ExCommand(0, 35, SND_4_010, 0, 0, 0, 1, 0, 0, 0);
+				exnew = new Command(0, kCmdSound, SND_4_010, 0, 0, 0, 1, 0, 0, 0);
 			} else {
-				exnew = new ExCommand(0, 35, SND_4_012, 0, 0, 0, 1, 0, 0, 0);
+				exnew = new Command(0, kCmdSound, SND_4_012, 0, 0, 0, 1, 0, 0, 0);
 			}
 
 			exnew->_z = 5;
@@ -1619,11 +1647,11 @@ int sceneHandler04(ExCommand *ex) {
 		break;
 
 	case MSG_SHOWCOIN:
-		sceneHandler04_showCoin();
+		sceneHandler04_doShowCoin();
 		break;
 
 	case MSG_TAKEBOTTLE:
-		sceneHandler04_takeBottle();
+		sceneHandler04_doTakeBottle();
 		break;
 
 	case MSG_GOTOLADDER:

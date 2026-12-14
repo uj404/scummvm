@@ -21,53 +21,76 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/constants.h"
+#include "ngi/fullpipe/constants.h"
+#include "ngi/behavior.h"
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/modal.h"
 #include "ngi/statics.h"
 
 namespace NGI {
 
+void sceneIntro_initMan(Scene &scene) {
+	g_vars->sceneIntro_aniin1man = scene.findAniObjectByCopy(ANI_IN1MAN);
+	g_vars->sceneIntro_needSleep = true;
+	g_vars->sceneIntro_needGetup = false;
+	g_vars->sceneIntro_playing = true;
+}
+
+static bool sceneIntro_updateMan() {
+	AniObject *man = g_vars->sceneIntro_aniin1man;
+	if (!man || man->currMovement() || !man->currStatics() || man->currStatics()->_id != ST_IN1MAN_SLEEP)
+		return false;
+
+	if (g_vars->sceneIntro_needSleep)
+		return man->startMovement(MV_IN1MAN_SLEEP, 0, -1);
+	if (g_vars->sceneIntro_needGetup) {
+		g_vars->sceneIntro_needGetup = false;
+		return runQueue(QU_INTR_GETUPMAN, 0);
+	}
+	return false;
+}
+
 int sceneIntro_updateCursor() {
-	g_nmi->_cursorId = 0;
+	g_ngi->_cursorId = 0;
 
 	return 0;
 }
 
 void sceneIntro_initScene(Scene *sc) {
-	g_nmi->_gameLoader->loadScene(SC_INTRO2);
+	g_ngi->_gameLoader->loadScene(SC_INTRO2);
 
-	g_vars->sceneIntro_aniin1man = sc->getStaticANIObject1ById(ANI_IN1MAN, -1);
-	g_vars->sceneIntro_needSleep = true;
-	g_vars->sceneIntro_needGetup = false;
-	g_vars->sceneIntro_playing = true;
+	sceneIntro_initMan(*sc);
 	g_vars->sceneIntro_needBlackout = false;
 
-	if (g_nmi->_recordEvents || g_nmi->_inputArFlag)
+	if (g_ngi->_recordEvents || g_ngi->_inputArFlag)
 		g_vars->sceneIntro_skipIntro = false;
 
-	g_nmi->_modalObject = new ModalIntro;
+	g_ngi->_modalObject = new ModalIntro;
 }
 
 void sceneHandlerIntro_part1() {
-	g_nmi->_currentScene = g_nmi->accessScene(SC_INTRO1);
-	chainQueue(QU_INTR_FINISH, 0);
+	g_ngi->_currentScene = g_ngi->findScene(SC_INTRO1);
+	runQueue(QU_INTR_FINISH, 0);
 }
 
 void sceneHandlerIntro_part2() {
-	g_nmi->_currentScene = g_nmi->accessScene(SC_INTRO2);
-	chainQueue(QU_IN2_DO, 0);
+	g_ngi->_currentScene = g_ngi->findScene(SC_INTRO2);
+	runQueue(QU_IN2_DO, 0);
 }
 
-int sceneHandlerIntro(ExCommand *ex) {
-	if (ex->_messageKind != 17)
+void sceneIntro_end() {
+	g_vars->sceneIntro_playing = false;
+}
+
+int sceneHandlerIntro(Command *ex) {
+	if (ex->_cmd != kCmdMessage)
 		return 0;
 
 	switch (ex->_messageNum) {
 	case MSG_INTR_ENDINTRO:
-		g_vars->sceneIntro_playing = 0;
+		sceneIntro_end();
 		return 0;
 
 	case MSG_INTR_SWITCHTO1:
@@ -83,7 +106,7 @@ int sceneHandlerIntro(ExCommand *ex) {
 		sceneHandlerIntro_part2();
 		return 0;
 
-	case 33:
+	case kMsgUpdate:
 		// fall through
 		break;
 
@@ -91,17 +114,9 @@ int sceneHandlerIntro(ExCommand *ex) {
 		return 0;
 	}
 
-	if (g_vars->sceneIntro_needSleep) {
-		if (!g_vars->sceneIntro_aniin1man->_movement && g_vars->sceneIntro_aniin1man->_statics->_staticsId == ST_IN1MAN_SLEEP)
-			g_vars->sceneIntro_aniin1man->startAnim(MV_IN1MAN_SLEEP, 0, -1);
-	} else if (g_vars->sceneIntro_needGetup && !g_vars->sceneIntro_aniin1man->_movement &&
-				g_vars->sceneIntro_aniin1man->_statics->_staticsId == ST_IN1MAN_SLEEP) {
-		g_vars->sceneIntro_needGetup = 0;
+	sceneIntro_updateMan();
 
-		chainQueue(QU_INTR_GETUPMAN, 0);
-	}
-
-	g_nmi->startSceneTrack();
+	g_ngi->startSceneTrack();
 
 	return 0;
 }

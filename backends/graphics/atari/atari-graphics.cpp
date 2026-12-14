@@ -219,17 +219,17 @@ AtariGraphicsManager::AtariGraphicsManager()
 	// make the standard GUI renderer default (!DISABLE_FANCY_THEMES implies anti-aliased rendering in ThemeEngine.cpp)
 	// (and without DISABLE_FANCY_THEMES we can't use 640x480 themes)
 	const char *standardThemeEngineName = GUI::ThemeEngine::findModeConfigName(GUI::ThemeEngine::kGfxStandard);
-	if (!ConfMan.hasKey("gui_renderer"))
-		ConfMan.set("gui_renderer", standardThemeEngineName);
+	if (!ConfMan.hasKey("gui_renderer", Common::ConfigManager::kApplicationDomain))
+		ConfMan.set("gui_renderer", standardThemeEngineName, Common::ConfigManager::kApplicationDomain);
 
 	// make the built-in theme default to avoid long loading times
-	if (!ConfMan.hasKey("gui_theme"))
-		ConfMan.set("gui_theme", "builtin");
+	if (!ConfMan.hasKey("gui_theme", Common::ConfigManager::kApplicationDomain))
+		ConfMan.set("gui_theme", "builtin", Common::ConfigManager::kApplicationDomain);
 
 #ifndef DISABLE_FANCY_THEMES
 	// make "themes" the default theme path
-	if (!ConfMan.hasKey("themepath"))
-		ConfMan.setPath("themepath", "themes");
+	if (!ConfMan.hasKey("themepath", Common::ConfigManager::kApplicationDomain))
+		ConfMan.setPath("themepath", "themes", Common::ConfigManager::kApplicationDomain);
 #endif
 
 	ConfMan.flushToDisk();
@@ -284,7 +284,11 @@ AtariGraphicsManager::AtariGraphicsManager()
 	}
 	s_oldPhysbase = Physbase();
 
-	AtariSurfaceInit();
+	AtariSurfaceInit(_tt
+		? 3 * getMaximumScreenWidth() * (getMaximumScreenHeight() + 2 * MAX_V_SHAKE)
+			+ getOverlayWidth() / 2 * (getOverlayHeight() + 2 * MAX_V_SHAKE)
+			+ 16 * 1024
+		: 2 * 1024 * 1024);
 
 	allocateSurfaces();
 
@@ -678,6 +682,14 @@ void AtariGraphicsManager::updateScreen() {
 
 		if (s_screenSurf == nullptr) {
 			// BACK_BUFFER2 has been set; guard it from overwriting while presented
+
+			// TODO: this assumes that the video base written in VblHandler() is applied
+			// in the same frame. True for Videl (video counter reloaded at VDB, after VBL)
+			// but not for TT: like ST/E, its Shifter reloads the video counter about three
+			// lines before the VBL (and again on the following line), so FRONT_BUFFER is
+			// still displayed for one more frame while it becomes BACK_BUFFER1, i.e. the
+			// work screen. On TT, the video base can be written here directly instead,
+			// BACK_BUFFER2 is then displayed once a VBL (_frclock) has passed since.
 			Screen *tmp = _screen[kBackBuffer2];
 			_screen[kBackBuffer2] = _screen[kFrontBuffer];
 			_screen[kFrontBuffer] = tmp;
@@ -739,7 +751,10 @@ void AtariGraphicsManager::showOverlay(bool inGUI) {
 	}
 
 	if (_currentState.mode == kDirectRendering) {
-		_screen[kFrontBuffer]->cursor.flushBackground(Common::Rect(), true);
+		Screen *screen = _screen[kFrontBuffer];
+		const Common::Rect cursorBackgroundRect = screen->cursor.flushBackground(Common::Rect(), true);
+		if (screen->lineDoubling())
+			screen->duplicateLines(cursorBackgroundRect);
 	}
 
 	_pendingScreenChanges.setScreenSurface(_screen[kOverlayBuffer]->surf.get());
@@ -1104,10 +1119,12 @@ bool AtariGraphicsManager::updateScreenInternal(Screen *dstScreen, const Graphic
 
 	LockSuperBlitter();
 
+	Common::Rect cursorBackgroundRect;
 	if (cursor.isChanged()) {
-		const Common::Rect cursorBackgroundRect = cursor.flushBackground(Common::Rect(), srcSurface == nullptr);
+		cursorBackgroundRect = cursor.flushBackground(Common::Rect(), srcSurface == nullptr);
 		if (!cursorBackgroundRect.isEmpty()) {
-			dstSurface.copyRectToSurface(*srcSurface, cursorBackgroundRect.left, cursorBackgroundRect.top, cursorBackgroundRect);
+			if (srcSurface)
+				dstSurface.copyRectToSurface(*srcSurface, cursorBackgroundRect.left, cursorBackgroundRect.top, cursorBackgroundRect);
 			updated |= true;
 		}
 	}
@@ -1129,6 +1146,14 @@ bool AtariGraphicsManager::updateScreenInternal(Screen *dstScreen, const Graphic
 	if (drawCursor) {
 		cursor.draw();
 		updated |= true;
+	}
+
+	if (dstScreen->lineDoubling()) {
+		for (auto it = dirtyRects.begin(); it != dirtyRects.end(); ++it)
+			dstScreen->duplicateLines(*it);
+		dstScreen->duplicateLines(cursorBackgroundRect);
+		if (drawCursor)
+			dstScreen->duplicateLines(cursor.alignedDstRect());
 	}
 
 	dstScreen->clearDirtyRects();

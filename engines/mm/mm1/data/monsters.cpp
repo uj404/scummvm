@@ -20,6 +20,7 @@
  */
 
 #include "common/file.h"
+#include "common/savefile.h"
 #include "mm/mm1/data/monsters.h"
 #include "mm/mm1/gfx/dta.h"
 #include "mm/mm1/gfx/screen_decoder.h"
@@ -51,10 +52,11 @@ bool Monsters::load() {
 
 	for (int lineNum = 0; lineNum < MONSTERS_COUNT; ++lineNum) {
 		Monster &mon = _monsters[lineNum];
+		mon._bestiaryId = lineNum + 1;
 		Common::String line = f.readLine();
 		assert(line.size() > 20 && line[0] == '"' && line[16] == '"');
 
-		mon._name = Common::String(line.c_str() + 1, line.c_str() + 15);
+		mon._name = Common::String(line.c_str() + 1, line.c_str() + 16);
 		while (mon._name.hasSuffix(" "))
 			mon._name.deleteLastChar();
 
@@ -80,6 +82,58 @@ bool Monsters::load() {
 	return true;
 }
 
+void Monsters::bestiarySave() const {
+	Common::OutSaveFile *sf = g_system->getSavefileManager()->openForSaving(
+		bestiarySaveName());
+	if (sf) {
+		bestiarySave(*sf);
+		delete sf;
+	}
+}
+
+void Monsters::bestiarySave(Common::WriteStream &stream) const {
+	stream.writeUint32BE(0x42535432);	// 'BST2' extension marker
+	stream.writeUint16BE(MONSTERS_COUNT);
+	for (uint id = 0; id < MONSTERS_COUNT; ++id) {
+		stream.writeByte(_monsters[id]._seen);
+		stream.writeByte(_monsters[id]._knownResistances);
+	}
+}
+
+void Monsters::bestiaryLoad() {
+	Common::InSaveFile *sf = g_system->getSavefileManager()->openForLoading(
+		bestiarySaveName());
+	if (sf) {
+		bestiaryLoad(*sf);
+		delete sf;
+	}
+}
+
+void Monsters::bestiaryLoad(Common::SeekableReadStream &stream) {
+	bestiaryClear();
+
+	const int64 start = stream.pos();
+	// Check if stream has enough data for read
+	if (stream.size() - start < 6 + 2 * MONSTERS_COUNT) {
+		return;
+	}
+
+	if (stream.readUint32BE() != 0x42535432 ||
+			stream.readUint16BE() != MONSTERS_COUNT) {
+		stream.seek(start);
+		return;
+			}
+	for (uint i = 0; i < MONSTERS_COUNT; ++i) {
+		_monsters[i]._seen = stream.readByte();
+		_monsters[i]._knownResistances = stream.readByte();
+	}
+}
+
+Common::String Monsters::bestiarySaveName()  {
+	return Common::String::format("%s-bestiary.bst",
+		g_engine->getTargetName().c_str());
+}
+
 Graphics::ManagedSurface Monsters::getMonsterImage(int imgNum) {
 	Common::SeekableReadStream *entry = _monPix.load(imgNum);
 	entry->skip(2);
@@ -97,6 +151,7 @@ Graphics::ManagedSurface Monsters::getMonsterImage(int imgNum) {
 	if (!decoder.loadStream(*entry, 104, 96))
 		error("Failed decoding monster image");
 
+	delete entry;
 	img.copyFrom(*decoder.getSurface());
 
 	return img;

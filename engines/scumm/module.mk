@@ -29,6 +29,7 @@ MODULE_OBJS := \
 	he/script_v70he.o \
 	he/sound_he.o \
 	help.o \
+	hotspots.o \
 	imuse/imuse.o \
 	imuse/imuse_part.o \
 	imuse/imuse_player.o \
@@ -142,11 +143,22 @@ MODULE_OBJS += \
 	imuse_digi/dimuse_utils.o \
 	imuse_digi/dimuse_wave.o \
 	imuse_digi/dimuse_waveout.o \
-	insane/insane.o \
-	insane/insane_ben.o \
-	insane/insane_enemy.o \
-	insane/insane_scenes.o \
-	insane/insane_iact.o \
+	insane/saveload.o \
+	insane/ft/insane.o \
+	insane/ft/insane_ben.o \
+	insane/ft/insane_enemy.o \
+	insane/ft/insane_scenes.o \
+	insane/ft/insane_iact.o \
+	insane/mortimer/campaign.o \
+	insane/mortimer/castle.o \
+	insane/mortimer/dialogs.o \
+	insane/mortimer/flight.o \
+	insane/mortimer/interview.o \
+	insane/mortimer/movie.o \
+	insane/mortimer/mortimer.o \
+	insane/mortimer/saveload.o \
+	insane/mortimer/scores.o \
+	insane/mortimer/text.o \
 	insane/rebel/rebel_audio.o \
 	insane/rebel/rebel_gamepad.o \
 	insane/rebel/rebel_touch.o \
@@ -172,6 +184,8 @@ MODULE_OBJS += \
 	smush/codec20.o \
 	smush/codec37.o \
 	smush/codec47.o \
+	smush/saud.o \
+	smush/saud_stream.o \
 	smush/smush_player.o \
 	smush/rebel/codec_ra1.o \
 	smush/rebel/codec_ra2.o \

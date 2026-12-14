@@ -28,7 +28,7 @@ namespace Ultima0 {
 namespace Views {
 
 Dead::Dead() : View("Dead") {
-	setBounds(Common::Rect(0, DEFAULT_SCY - 4 * Gfx::GLYPH_HEIGHT, DEFAULT_SCX, DEFAULT_SCY));
+	_bounds = Common::Rect(0, DEFAULT_SCY - 4 * Gfx::GLYPH_HEIGHT, DEFAULT_SCX, DEFAULT_SCY);
 }
 
 void Dead::draw() {
@@ -40,10 +40,10 @@ void Dead::draw() {
 	if (*name == '\0')
 		name = "the peasant";
 
-	s.writeString(Common::Point(20, 0), "We mourn the passing of", Graphics::kTextAlignCenter);
+	s.writeString(Common::Point(20, 0), Common::String("We mourn the passing of"), Graphics::kTextAlignCenter);
 	s.writeString(Common::Point(20, 1), Common::String::format("%s and his Computer", name), Graphics::kTextAlignCenter);
-	s.writeString(Common::Point(20, 2), "To invoke a miracle of resurrection", Graphics::kTextAlignCenter);
-	s.writeString(Common::Point(20, 3), "Press a Key", Graphics::kTextAlignCenter);
+	s.writeString(Common::Point(20, 2), Common::String("To invoke a miracle of resurrection"), Graphics::kTextAlignCenter);
+	s.writeString(Common::Point(20, 3), Common::String("Press a Key"), Graphics::kTextAlignCenter);
 }
 
 } // namespace Views

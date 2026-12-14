@@ -23,6 +23,7 @@
 #define NANCY_MISC_HYPERTEXT_H
 
 #include "engines/nancy/renderobject.h"
+#include "engines/nancy/graphics.h"
 
 namespace Nancy {
 
@@ -39,6 +40,7 @@ public:
 		_highlightBackgroundColor(0),
 		_numDrawnLines(0),
 		_drawnTextHeight(0),
+		_lastLineStep(0),
 		_needsTextRedraw(false),
 		_defaultTextColor(0),
 		_imageVerticalOffset(0) {}
@@ -66,12 +68,18 @@ protected:
 
 	void drawInlineImage(const InlineImage &inlineImage, const Common::Rect &textBounds, uint horizontalOffset, uint justification, const Font *font);
 
+	// Nancy16 UI text starts out in a color of its own, until a color tag picks one of
+	// the font colors; that color then gets used in place of _defaultTextColor
+	void setDefaultTextRGB(byte r, byte g, byte b);
+
 	Graphics::ManagedSurface _fullSurface; 			// Contains all rendered text (may be cropped)
 	Graphics::ManagedSurface _textHighlightSurface; // Same as above, but drawn with the highlight font
 
 	uint32 _backgroundColor;
 	uint32 _highlightBackgroundColor;
 	uint _defaultTextColor;
+	uint _defaultJustification = kJustifyLeft;
+	FontColorState _fontColorState = kFontColorNormal;	// Nancy16+: picks the color of a color tag
 	int _imageVerticalOffset;
 
 	Common::Array<Common::String> _textLines;
@@ -90,7 +98,27 @@ protected:
 
 	uint16 _numDrawnLines;
 	uint16 _drawnTextHeight;
+	uint16 _lastLineStep;	// How far apart the lines of the font drawn last are
 	bool _needsTextRedraw;
+
+	// Otherwise words too long for a line get split. A whole word may run past the
+	// right of the bounds.
+	bool _keepsWordsWhole = false;
+
+	// Keeps the spaces at the start of the text and after a newline, which indent
+	// a line. Spaces where the line gets wrapped are dropped either way.
+	bool _keepsLeadingSpaces = false;
+
+private:
+	// Color IDs are font color IDs, or this for the color given to setDefaultTextRGB()
+	static const int kDefaultRGB = -1;
+
+	// A scale below 1 squeezes the text to that much of its width
+	void drawTextRun(Graphics::ManagedSurface &surface, const Font *font, const Common::String &text, int x, int y, int width, int colorID, float scale = 1.0f) const;
+	uint32 getColorPixel(const Font *font, int colorID) const;
+
+	bool _hasDefaultTextRGB = false;
+	byte _defaultTextRGB[3] = {};
 };
 
 } // End of namespace Misc

@@ -24,7 +24,7 @@
 #include "engines/nancy/sound.h"
 #include "engines/nancy/input.h"
 #include "engines/nancy/util.h"
-#include "engines/nancy/resource.h"
+#include "engines/nancy/resource/resource.h"
 #include "engines/nancy/graphics.h"
 
 #include "engines/nancy/state/loadsave.h"
@@ -185,7 +185,7 @@ void LoadSaveMenu::enterFilename() {
 			if (_enteredString.size()) {
 				_enteredString.deleteLastChar();
 			}
-		} else if (Common::isAlnum(key.ascii) || key.ascii == ' ') {
+		} else if (Common::isAlnum(key.ascii) || key.ascii == ' ' || isCyrillicLetter(key.ascii)) {
 			_enteredString += key.ascii;
 		}
 	}

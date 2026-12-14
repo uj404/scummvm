@@ -20,13 +20,16 @@
  */
 
 #include "ngi/ngi.h"
+#include "ngi/guimanager.h"
+#include "ngi/input.h"
+#include "ngi/inventory.h"
 
-#include "ngi/objectnames.h"
-#include "ngi/constants.h"
+#include "ngi/fullpipe/objectnames.h"
+#include "ngi/fullpipe/constants.h"
 
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/statics.h"
 
 #include "ngi/interaction.h"
@@ -36,42 +39,45 @@
 namespace NGI {
 
 void scene01_fixEntrance() {
-	GameVar *var = g_nmi->getGameLoaderGameVar()->getSubVarByName("OBJSTATES")->getSubVarByName("SAVEGAME");
+	GameVar *var = g_ngi->getGameLoaderGameVar()->getSubVarByName("OBJSTATES")->getSubVarByName("SAVEGAME");
 	if (var->getSubVarAsInt("Entrance") == TrubaLeft)
 		var->setSubVarAsInt("Entrance", TrubaRight);
 }
 
-void scene01_initScene(Scene *sc, int entrance) {
-	g_vars->scene01_picSc01Osk = sc->getPictureObjectById(PIC_SC1_OSK, 0);
+void scene01_initObjects(Scene *sc, int entrance, bool eggUncracked) {
+	g_vars->scene01_picSc01Osk = sc->findPictureObjectById(PIC_SC1_OSK, 0);
 	g_vars->scene01_picSc01Osk->_flags &= 0xFFFB;
 
-	g_vars->scene01_picSc01Osk2 = sc->getPictureObjectById(PIC_SC1_OSK2, 0);
+	g_vars->scene01_picSc01Osk2 = sc->findPictureObjectById(PIC_SC1_OSK2, 0);
 	g_vars->scene01_picSc01Osk2->_flags &= 0xFFFB;
 
-	if (g_nmi->getObjectState(sO_EggCracker) == g_nmi->getObjectEnumState(sO_EggCracker, sO_DidNotCrackEgg)) {
-		PictureObject *pic = sc->getPictureObjectById(PIC_SC1_KUCHKA, 0);
+	if (eggUncracked) {
+		PictureObject *pic = sc->findPictureObjectById(PIC_SC1_KUCHKA, 0);
 		if (pic)
-			pic->_flags &= 0xFFFB;
+			pic->_flags &= ~4;
 	}
 
 	if (entrance != TrubaLeft) {
-		StaticANIObject *bootAnim = sc->getStaticANIObject1ById(ANI_BOOT_1, -1);
+		AniObject *bootAnim = sc->findAniObjectByCopy(ANI_BOOT_1);
 		if (bootAnim)
 			bootAnim->_flags &= ~0x04;
 	}
-
-	g_nmi->lift_setButton(sO_Level2, ST_LBN_2N);
 }
 
-int sceneHandler01(ExCommand *cmd) {
+void scene01_initScene(Scene *sc, int entrance) {
+	scene01_initObjects(sc, entrance, g_ngi->getStateId(sO_EggCracker) == g_ngi->getStateValue(sO_EggCracker, sO_DidNotCrackEgg));
+	g_ngi->lift_setButton(sO_Level2, ST_LBN_2N);
+}
+
+int sceneHandler01(Command *cmd) {
 	int res = 0;
 
-	if (cmd->_messageKind != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	if (cmd->_messageNum > MSG_SC1_SHOWOSK) {
 		if (cmd->_messageNum == MSG_SC1_UTRUBACLICK)
-			handleObjectInteraction(g_nmi->_aniMan, g_nmi->_currentScene->getPictureObjectById(PIC_SC1_LADDER, 0), 0);
+			handleObjectInteraction(g_ngi->_aniMan, g_ngi->_currentScene->findPictureObjectById(PIC_SC1_LADDER, 0), 0);
 
 		return 0;
 	}
@@ -79,17 +85,17 @@ int sceneHandler01(ExCommand *cmd) {
 	if (cmd->_messageNum == MSG_SC1_SHOWOSK) {
 		g_vars->scene01_picSc01Osk->_flags |= 4;
 
-		g_vars->scene01_picSc01Osk->_priority = 20;
-		g_vars->scene01_picSc01Osk2->_priority = 21;
+		g_vars->scene01_picSc01Osk->_z = 20;
+		g_vars->scene01_picSc01Osk2->_z = 21;
 
 		return 0;
 	}
 
-	if (cmd->_messageNum != 0x21) {
+	if (cmd->_messageNum != kMsgUpdate) {
 		if (cmd->_messageNum == MSG_SC1_SHOWOSK2) {
 			g_vars->scene01_picSc01Osk2->_flags |= 4;
-			g_vars->scene01_picSc01Osk2->_priority = 20;
-			g_vars->scene01_picSc01Osk->_priority = 21;
+			g_vars->scene01_picSc01Osk2->_z = 20;
+			g_vars->scene01_picSc01Osk->_z = 21;
 
 			return 0;
 		}
@@ -97,19 +103,19 @@ int sceneHandler01(ExCommand *cmd) {
 		return 0;
 	}
 
-	if (g_nmi->_aniMan2) {
-		if (g_nmi->_aniMan2->_ox < g_nmi->_sceneRect.left + 200) {
-			g_nmi->_currentScene->_x = g_nmi->_aniMan2->_ox - g_nmi->_sceneRect.left - 300;
+	if (g_ngi->_aniMan2) {
+		if (g_ngi->_aniMan2->pivotX() < g_ngi->_sceneRect.left + 200) {
+			g_ngi->_currentScene->_x = g_ngi->_aniMan2->pivotX() - g_ngi->_sceneRect.left - 300;
 		}
 
-		if (g_nmi->_aniMan2->_ox > g_nmi->_sceneRect.right - 200)
-			g_nmi->_currentScene->_x = g_nmi->_aniMan2->_ox - g_nmi->_sceneRect.right + 300;
+		if (g_ngi->_aniMan2->pivotX() > g_ngi->_sceneRect.right - 200)
+			g_ngi->_currentScene->_x = g_ngi->_aniMan2->pivotX() - g_ngi->_sceneRect.right + 300;
 
 		res = 1;
 	}
-	g_nmi->_behaviorManager->updateBehaviors();
+	g_ngi->_behaviorManager->update();
 
-	g_nmi->startSceneTrack();
+	g_ngi->startSceneTrack();
 
 	return res;
 }
